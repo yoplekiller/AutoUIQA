@@ -133,18 +133,42 @@ def device_info(adb: str, serial: str | None) -> dict:
             "width_px": w, "height_px": h, "density": int(dens) / 160}
 
 
+def _signature(xml_text: str) -> str:
+    """화면이 같은지 볼 때 쓰는 요약 — 글자·위치·클래스(시계·배터리 같은 상태바는 앱 창 밖이라 안 들어옴)."""
+    return re.sub(r'\s(?:focused|selected|scrollable|focusable)="[^"]*"', "", xml_text)
+
+
+def stable_snapshot(fetch_xml, fetch_png, tries: int = 3, wait: float = 2.0):
+    """UI 계층 → 스크린샷 → UI 계층. 앞뒤 계층이 같을 때만 그 스크린샷을 씀(화면이 바뀌는 중이면 둘이 다른 순간을 찍음).
+    2026-12-11 실기기: 앱 시작 직후 스크린샷은 시작 화면, 계층은 팝업이었음."""
+    before = fetch_xml()
+    xml, png = before, b""
+    for _ in range(tries):
+        png = fetch_png()
+        xml = fetch_xml()
+        if _signature(xml) == _signature(before):
+            return xml, png, None
+        before = xml
+        time.sleep(wait)
+    return xml, png, f"화면이 계속 바뀜({tries}번 확인) — 스크린샷과 요소 정보가 같은 순간이 아닐 수 있어 수집 안 함, 화면이 멈춘 뒤 다시"
+
+
 def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, serial: str | None = None,
                     state: str | None = None) -> Capture:
     started, t0 = datetime.now().astimezone().isoformat(timespec="seconds"), time.perf_counter()
     info = device_info(adb, serial)
-    png = _adb(adb, serial, "exec-out", "screencap", "-p", binary=True)
+    def fetch_xml():
+        _adb(adb, serial, "shell", "uiautomator", "dump", "/sdcard/autouiqa_dump.xml", timeout=60)
+        x = _adb(adb, serial, "exec-out", "cat", "/sdcard/autouiqa_dump.xml")
+        _adb(adb, serial, "shell", "rm", "-f", "/sdcard/autouiqa_dump.xml")
+        return x
+
+    xml_text, png, unstable = stable_snapshot(
+        fetch_xml, lambda: _adb(adb, serial, "exec-out", "screencap", "-p", binary=True))
     if not png.startswith(b"\x89PNG"):
         raise AndroidError("스크린샷이 PNG가 아님(기기 잠금·보안 화면일 수 있음)")
-    _adb(adb, serial, "shell", "uiautomator", "dump", "/sdcard/autouiqa_dump.xml", timeout=60)
-    xml_text = _adb(adb, serial, "exec-out", "cat", "/sdcard/autouiqa_dump.xml")
-    _adb(adb, serial, "shell", "rm", "-f", "/sdcard/autouiqa_dump.xml")
     pkg = re.search(r'package="([^"]+)"', xml_text)
-    blocked = overlay_reason(xml_text, info["width_px"], info["height_px"])
+    blocked = unstable or overlay_reason(xml_text, info["width_px"], info["height_px"])
     elements = [] if blocked else parse_hierarchy(xml_text, info["density"], screen_h_px=info["height_px"])
 
     shot_rel = Path(screen_id) / "android_device.png"

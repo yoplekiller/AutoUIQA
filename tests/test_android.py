@@ -93,3 +93,15 @@ def test_popup_window_covering_screen_is_detected():
     reason = overlay_reason(popup, 1080, 2400)
     assert reason and "팝업" in reason and "닫기" in reason
     assert overlay_reason(XML, 1080, 2400) is None  # 전체 화면 앱은 정상
+
+
+def test_screen_changing_between_dumps_is_retried_then_blocked():
+    # 2026-12-11 실기기: 앱 시작 직후 스크린샷은 시작 화면, UI 계층은 팝업 — 서로 다른 순간
+    from autouiqa.collect.android import stable_snapshot
+    seq = iter(["<a/>", "<b/>", "<b/>", "<b/>"])
+    shots = []
+    xml, png, note = stable_snapshot(lambda: next(seq), lambda: shots.append(1) or b"png", tries=3, wait=0)
+    assert xml == "<b/>" and len(shots) == 2 and note is None  # 첫 번은 바뀌어서 다시
+    moving = iter(f"<x{i}/>" for i in range(10))
+    xml, png, note = stable_snapshot(lambda: next(moving), lambda: b"png", tries=3, wait=0)
+    assert note and "계속 바뀜" in note
