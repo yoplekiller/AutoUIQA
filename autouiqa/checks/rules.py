@@ -42,12 +42,20 @@ def _in_masked(el: Element, cap: Capture) -> bool:
 
 
 def _targets(cap: Capture) -> list[Element]:
-    return [e for e in cap.elements if e.visible and not _in_masked(e, cap)]
+    # 1px 이하 요소는 화면 낭독기 전용 숨김 패턴(sr-only, "콘텐츠로 건너뛰기" 등) — 눈에 보이는 결함 판정에서 제외
+    return [e for e in cap.elements if e.visible and not _in_masked(e, cap)
+            and e.bbox.width > 1 and e.bbox.height > 1]
 
 
 def _label(el: Element) -> str:
     t = el.text or el.name or el.testid or el.selector
     return t if len(t) <= 40 else t[:39] + "…"
+
+
+def _short(src: str) -> str:
+    """메시지용 이미지 이름 — 주소 끝 60자를 자르면 'ttps://…'처럼 깨져 보여 파일 이름만."""
+    name = src.split("?")[0].rstrip("/").rsplit("/", 1)[-1] or src
+    return name if len(name) <= 60 else name[:59] + "…"
 
 
 def _num(v: str | None) -> float:
@@ -196,13 +204,13 @@ def check_images(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRes
             found["IMAGE-LOAD"] = True
             st = http_err.get(src)
             out.append(make("IMAGE-LOAD", IMG_LOAD_RULE, cap, rel, "FAIL",
-                            f"이미지 로드 실패{f' (HTTP {st})' if st else ''}: {src[-60:]}", el=el,
+                            f"이미지 로드 실패{f' (HTTP {st})' if st else ''}: {_short(src)}", el=el,
                             expected="이미지 표시", actual=f"HTTP {st}" if st else "원본 크기 0", severity="high",
                             target=src))
         elif not img.complete and el.visible:
             found["IMAGE-LOAD"] = True
             out.append(make("IMAGE-LOAD", IMG_LOAD_RULE, cap, rel, "REVIEW_REQUIRED",
-                            f"이미지가 수집 시점에 아직 로드 안 됨(지연 로딩일 수 있음): {src[-60:]}", el=el,
+                            f"이미지가 수집 시점에 아직 로드 안 됨(지연 로딩일 수 있음): {_short(src)}", el=el,
                             confidence="low"))
         # 비율
         nw, nh, bw, bh = img.natural_width, img.natural_height, el.bbox.width, el.bbox.height
@@ -221,12 +229,12 @@ def check_images(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRes
             continue
         if not img.has_alt_attr:
             found["IMAGE-ALT"] = True
-            out.append(make("IMAGE-ALT", ALT_RULE, cap, rel, "FAIL", f"alt 속성 없음: {src[-60:]}", el=el,
+            out.append(make("IMAGE-ALT", ALT_RULE, cap, rel, "FAIL", f"alt 속성 없음: {_short(src)}", el=el,
                             expected="alt 속성", actual="없음", severity="low", target=src))
         elif not (img.alt or "").strip() and not el.name:
             found["IMAGE-ALT"] = True
             out.append(make("IMAGE-ALT", ALT_RULE, cap, rel, "REVIEW_REQUIRED",
-                            f"빈 alt — 장식 이미지인지 확인: {src[-60:]}", el=el, severity="low",
+                            f"빈 alt — 장식 이미지인지 확인: {_short(src)}", el=el, severity="low",
                             confidence="medium", target=src))
     rules = {"IMAGE-LOAD": IMG_LOAD_RULE, "IMAGE-RATIO": IMG_RATIO_RULE, "IMAGE-ALT": ALT_RULE}
     for cid, hit in found.items():

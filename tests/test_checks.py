@@ -300,3 +300,17 @@ def test_one_char_quote_kept_and_gap_between_quotes_not_extracted(tmp_path):
     f = tmp_path / "s.md"
     f.write_text('## 1. 홈\n| 탭 | "홈", "라운지", "검색" |\n', encoding="utf-8")
     assert [q.text for q in extract_quotes([f], ["1. 홈"])[0]] == ["홈", "라운지", "검색"]
+
+
+def test_compatibility_chars_match_visually_same_text(tmp_path):
+    # 실제 사이트(컬리 개인정보처리방침)에서 발견: 기획서 "(주)" ↔ 화면 "㈜"(한 글자) — 보기엔 같은데 FAIL
+    spec = '## 3. 참여자 입력\n- "(주)컬리(이하 회사)는 안내합니다"\n'
+    rs = _by(check_capture(_cap([_el(0, "㈜컬리(이하 회사)는 안내합니다")]), _cfg(tmp_path, spec), "c"), "SPEC-TEXT")
+    assert [r.status for r in rs] == ["PASS"]
+
+
+def test_visually_hidden_skip_link_is_not_truncation():
+    # 실제 사이트에서 발견: 화면 낭독기용 "콘텐츠로 건너뛰기"(1px 숨김 패턴)를 잘림으로 FAIL
+    sr = _el(0, "콘텐츠로 건너뛰기", w=1, h=1, sw=12, cw=1, styles={"overflowX": "hidden", "position": "absolute"})
+    rs = check_capture(_cap([sr]), _cfg(), "c")
+    assert _status(rs, "TEXT-TRUNCATION") == ["PASS"]
