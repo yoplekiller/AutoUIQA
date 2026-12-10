@@ -95,4 +95,4 @@ python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 
 ## 계획
 Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱. 전부 1차 구현됨.
-남은 것: Figma 시안 최신화(지금 자체 앱 시안은 실제 앱과 달라 기준으로 못 씀 — MCP로 연결은 확인), AI 의견 정확도 측정(표본 확대)·요청 문구 개선, Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).
+남은 것: Figma 시안 최신화(먹은만큼 2개 화면만 실제 앱 기준으로 추가 — 정상 앱 디자인 FAIL 20→4, 승인 후 0, docs/changes/2026-12-11_figma-refresh.md), AI 의견 정확도 측정(표본 확대)·요청 문구 개선, Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).
