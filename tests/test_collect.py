@@ -179,3 +179,19 @@ def test_mask_applied_at_capture(chromium_run):
     box = next(e for e in cap.elements if e.id == "name").bbox
     img = Image.open(out_dir / cap.screenshot).convert("RGB")
     assert img.getpixel((int(box.x + box.width / 2), int(box.y + box.height / 2))) == (255, 0, 255)
+
+
+def test_check_and_report_on_real_capture(chromium_run, site_url):
+    """수집 → 검사 → 리포트 전체 흐름. 넣어 둔 결함이 묶음으로 나오고, 원본 스크린샷은 그대로."""
+    from autouiqa.checks.engine import run_checks
+    from autouiqa.report.build import build_report
+    _, out_dir, _ = chromium_run
+    before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in out_dir.glob("home/*.png")}
+    run_checks(_config(site_url), out_dir)
+    html_path, defects = build_report(out_dir)
+    fails = {d.check_id for d in defects if d.status == "FAIL"}
+    assert {"TEXT-TRUNCATION", "LAYOUT-HSCROLL", "LAYOUT-OFFSCREEN", "IMAGE-LOAD", "IMAGE-RATIO", "IMAGE-ALT"} <= fails
+    trunc = next(d for d in defects if d.check_id == "TEXT-TRUNCATION")
+    assert len(trunc.occurrences) == 2 and all(o.evidence_image for o in trunc.occurrences)
+    assert before == {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in out_dir.glob("home/*.png")}
+    assert html_path.exists() and (out_dir / "defects.json").exists()

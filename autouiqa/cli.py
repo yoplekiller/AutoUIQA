@@ -7,7 +7,8 @@
   python -m autouiqa collect <config> [--browser ..] [--viewport ..] [--screen ..] [--out runs]
                                         화면 수집(스크린샷 + DOM 요소 + 콘솔·네트워크 오류)
   python -m autouiqa check <config> <run 폴더>   수집 결과에 규칙 검사 → <run 폴더>/checks.json
-  python -m autouiqa run <config>                collect + check. HTML 리포트는 아직 없음(Phase 1-4).
+  python -m autouiqa report <run 폴더>            결함 묶음·증빙 이미지·report.html·defects.json
+  python -m autouiqa run <config>                collect + check + report
 """
 
 import argparse
@@ -116,6 +117,22 @@ def _cmd_check(args) -> int:
     return 1 if report.counts.get("FAIL") else 0
 
 
+def _cmd_report(args) -> int:
+    from autouiqa.report.build import build_report
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "checks.json").exists():
+        print(f"[오류] checks.json이 없습니다 — 먼저 check를 실행하세요: {run_dir}")
+        return 2
+    out, defects = build_report(run_dir)
+    _print_report(out, defects)
+    return 0
+
+
+def _print_report(out, defects):
+    n_fail = sum(1 for d in defects if d.status == "FAIL")
+    print(f"리포트: {out}  (결함 {n_fail}건 · 확인 필요 {len(defects) - n_fail}건, 같은 결함은 1건으로 묶음)")
+
+
 def _cmd_run(args) -> int:
     from autouiqa.checks.engine import dump_summary, run_checks
     from autouiqa.collect.browser import collect
@@ -127,6 +144,9 @@ def _cmd_run(args) -> int:
     print(f"수집 완료: {out_dir}  {manifest.counts}  {manifest.duration_sec}초")
     report = run_checks(config, out_dir, Path(args.config))
     print(dump_summary(report))
+    from autouiqa.report.build import build_report
+    html_path, defects = build_report(out_dir)
+    _print_report(html_path, defects)
     print("  ※ 모바일·WebKit은 Playwright 에뮬레이션 결과입니다(실기기·실제 Safari 아님).")
     return 1 if report.counts.get("FAIL") else 0
 
@@ -154,6 +174,9 @@ def main(argv: list[str] | None = None) -> int:
     p_chk.add_argument("config")
     p_chk.add_argument("run_dir")
     p_chk.set_defaults(func=_cmd_check)
+    p_rep = sub.add_parser("report", help="HTML·JSON 리포트 만들기")
+    p_rep.add_argument("run_dir")
+    p_rep.set_defaults(func=_cmd_report)
     p_run = sub.add_parser("run", help="수집 + 검사")
     p_run.add_argument("config")
     for a in ("--browser", "--viewport", "--screen"):
