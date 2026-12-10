@@ -174,6 +174,8 @@ def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = No
     vp_by_name = {v.name: v for v in config.viewports}
 
     capture_files, counts = [], {}
+    seen: dict[tuple, tuple[str, Capture]] = {}
+    shared: dict[str, str] = {}
     with sync_playwright() as p:
         for bname in sel_browsers:
             browser_obj = getattr(p, bname).launch()
@@ -183,14 +185,24 @@ def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = No
                     for vname in names:
                         if viewports and vname not in viewports:
                             continue
-                        cap = capture_page(browser_obj, bname, config, screen, vp_by_name[vname], out_dir)
                         rel = Path(screen.id) / f"{bname}_{vname}.json"
+                        key = (bname, vname, page_key(config, screen))
+                        if key in seen:  # 같은 페이지·같은 준비 단계 → 다시 열지 않고 앞 수집 결과를 공유
+                            first_rel, first_cap = seen[key]
+                            cap = first_cap.model_copy(update={
+                                "screen_id": screen.id, "screen_name": screen.name, "state": screen.state,
+                                "shared_from": first_rel})
+                            shared[rel.as_posix()] = first_rel
+                        else:
+                            cap = capture_page(browser_obj, bname, config, screen, vp_by_name[vname], out_dir)
+                            seen[key] = (rel.as_posix(), cap)
                         (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
                         (out_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
                         capture_files.append(rel.as_posix())
                         counts[cap.status] = counts.get(cap.status, 0) + 1
                         print(f"  [{cap.status}] {screen.id} · {bname} · {vname}"
                               f"{' — ' + cap.reason if cap.reason else ''}"
+                              f"{f' (같은 페이지: {cap.shared_from} 공유)' if cap.shared_from else ''}"
                               f"{f' (요소 {len(cap.elements)}개)' if cap.status == 'OK' else ''}")
             finally:
                 browser_obj.close()
@@ -199,9 +211,19 @@ def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = No
         hashlib.sha256(config.model_dump_json().encode()).hexdigest()
     manifest = RunManifest(run_id=run_id, project=config.name, config_sha256=cfg_hash, tool_version=__version__,
                            started_at=started, duration_sec=round(time.perf_counter() - t0, 2),
-                           captures=capture_files, counts=counts)
+                           captures=capture_files, counts=counts, shared=shared,
+                           page_loads=sum(1 for c in capture_files if c not in shared))
     (out_dir / "run.json").write_text(manifest.model_dump_json(indent=1), encoding="utf-8")
     return out_dir, manifest
+
+
+def page_key(config: ProjectConfig, screen: Screen) -> str:
+    """페이지 상태가 같은지 판단하는 키 — URL + 준비 단계 + 촬영 마스크 + 시나리오 파일이 모두 같으면 같은 페이지."""
+    masks = sorted(m.selector for m in config.masks if not m.screens or screen.id in m.screens)
+    raw = json.dumps({"url": config.screen_url(screen), "steps": [st.model_dump() for st in screen.steps],
+                      "masks": masks, "scenario": str(screen.scenario) if screen.scenario else None},
+                     ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def load_capture(path: Path) -> Capture:

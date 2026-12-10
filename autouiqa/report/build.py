@@ -176,7 +176,7 @@ def _card(d: Defect) -> str:
             f'<details><summary>재현 정보</summary><ol>{repro}</ol></details></section>')
 
 
-def _coverage_table(report: CheckReport) -> str:
+def _coverage_table(report: CheckReport, shared: dict[str, str] | None = None) -> str:
     """검사 × (화면/브라우저/viewport) 판정표 — 결함이 없는 곳도 '검사했다'는 것을 보여 줌."""
     cols = sorted({(r.screen_id, r.browser, r.viewport) for r in report.results})
     checks = sorted({r.check_id for r in report.results})
@@ -191,6 +191,10 @@ def _coverage_table(report: CheckReport) -> str:
         for s, b, v in cols:
             sts = cell.get((c, s, b, v), [])
             top = min(sts, key=pri.index) if sts else None
+            src = (shared or {}).get(f"{s}/{b}_{v}.json")
+            if not sts and src:
+                tds.append(f'<td title="같은 페이지 — {e(src)}에서 검사">공유</td>')
+                continue
             n = sum(1 for x in sts if x == top)
             tds.append(f"<td>{e(STATUS_KO.get(top, top)) if top else '-'}{f' {n}' if top in ORDER and n > 1 else ''}</td>")
         body.append(f"<tr><th>{e(c)}</th>{''.join(tds)}</tr>")
@@ -206,6 +210,12 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
                                         if kv[0] in COUNT_ORDER else 99))
     warn = "" if report.config_matches_run else \
         '<div class="notice">⚠ 수집할 때와 검사할 때 설정 파일이 다릅니다. 결과 해석에 주의하세요.</div>'
+    pairs = sorted({(a.split("/")[0], b.split("/")[0]) for a, b in manifest.shared.items()})
+    shared_note = (f'<p class="meta">같은 페이지(주소·준비 단계 같음)는 한 번만 열고 공유: '
+                   + ", ".join(f"{e(x)} → {e(y)}" for x, y in pairs)
+                   + ". 페이지 단위 검사(잘림·레이아웃·이미지·오류)는 먼저 연 화면에서 1번, 기획서·디자인 대조는 화면마다."
+                   + (f" 실제 페이지 열기 {manifest.page_loads}회." if manifest.page_loads is not None else "")
+                   + "</p>") if pairs else ""
     cards = "".join(_card(d) for d in defects) or "<p>결함·확인 필요 항목이 없습니다.</p>"
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -225,7 +235,7 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
 <label><input type="checkbox" value="REVIEW_REQUIRED" checked> 확인 필요</label></div>
 {cards}
 <h2>검사 범위</h2>
-<details open><summary>검사 × 화면/브라우저/크기 판정표</summary>{_coverage_table(report)}</details>
+<details open><summary>검사 × 화면/브라우저/크기 판정표</summary>{_coverage_table(report, manifest.shared)}{shared_note}</details>
 </main><script>{JS}</script></body></html>"""
 
 

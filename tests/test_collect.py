@@ -297,3 +297,60 @@ def test_design_check_on_real_browser_styles(site_url, tmp_path):
     assert [(r.expected, r.actual) for r in font] == [("24px", "32px")]  # h1 기본 2em = 32px
     assert next(r for r in rs if r.check_id == "DESIGN-COLOR").status == "PASS"  # 검정 = rgb(0, 0, 0)
     assert next(r for r in rs if r.check_id == "DESIGN-TEXT").status == "PASS"
+
+
+# ── 같은 페이지 묶기 ──
+def test_same_page_screens_load_once_and_page_checks_not_repeated(tmp_path):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    import threading as th
+    hits = {"n": 0}
+    lock = th.Lock()
+
+    class Counting(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(SITE), **k)
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/index.html"):
+                with lock:
+                    hits["n"] += 1
+            super().do_GET()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Counting)
+    th.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    spec = tmp_path / "spec.md"
+    spec.write_text('## 1. 위\n- "오늘 누가 같이 먹었나요?"\n## 2. 아래\n- "참여자 이름"\n', encoding="utf-8")
+    try:
+        from autouiqa.checks.engine import run_checks
+        from autouiqa.collect.browser import collect
+        from autouiqa.report.build import build_report
+        cfg = ProjectConfig.model_validate({
+            "name": "s", "base_url": base,
+            "viewports": [{"name": "d", "width": 1280, "height": 800}],
+            "screens": [{"id": "top", "name": "위", "url": "/index.html", "spec_refs": ["1. 위"]},
+                        {"id": "bottom", "name": "아래", "url": "/index.html", "spec_refs": ["2. 아래"]},
+                        {"id": "other", "name": "상태 다름", "url": "/index.html",
+                         "steps": [{"action": "wait", "ms": 10}]}],
+            "sources": {"spec_files": [str(spec)]},
+        })
+        out_dir, manifest = collect(cfg, tmp_path / "runs", run_id="s")
+        assert hits["n"] == 2 and manifest.page_loads == 2  # top·bottom은 한 번, 단계가 다른 other는 따로
+        assert manifest.shared == {"bottom/chromium_d.json": "top/chromium_d.json"}
+        report = run_checks(cfg, out_dir)
+        by_screen = {}
+        for r in report.results:
+            by_screen.setdefault(r.screen_id, set()).add(r.check_id)
+        assert by_screen["bottom"] == {"SPEC-TEXT", "DESIGN-TEXT"}  # 페이지 단위 검사는 top에서만
+        assert "TEXT-TRUNCATION" in by_screen["top"] and "TEXT-TRUNCATION" in by_screen["other"]
+        spec_rs = {r.screen_id: r.status for r in report.results if r.check_id == "SPEC-TEXT"}
+        assert spec_rs == {"top": "PASS", "bottom": "PASS", "other": "NOT_APPLICABLE"}
+        trunc = [d for d in build_report(out_dir)[1] if d.check_id == "TEXT-TRUNCATION"]
+        assert sorted(d.screen_id for d in trunc) == ["other", "top"]  # bottom은 top과 공유라 반복 없음, other는 다른 상태
+        assert "공유" in (out_dir / "report.html").read_text(encoding="utf-8")
+    finally:
+        server.shutdown()

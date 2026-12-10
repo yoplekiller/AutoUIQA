@@ -120,6 +120,7 @@ class Capture(BaseModel):
     network: list[NetworkIssue] = Field(default_factory=list)
     started_at: str
     duration_sec: float
+    shared_from: str | None = None  # 같은 페이지를 먼저 수집한 capture(상대 경로) — 페이지 단위 검사는 그쪽에서만
 
 
 class RunManifest(BaseModel):
@@ -131,6 +132,8 @@ class RunManifest(BaseModel):
     duration_sec: float
     captures: list[str]  # capture JSON 상대 경로
     counts: dict[str, int]
+    shared: dict[str, str] = Field(default_factory=dict)  # 공유 capture → 먼저 수집한 capture
+    page_loads: int | None = None  # 실제로 페이지를 연 횟수
 
 
 class Evidence(BaseModel):

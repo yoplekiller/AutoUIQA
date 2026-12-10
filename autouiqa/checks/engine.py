@@ -23,6 +23,9 @@ CHECK_IDS = {
     "DESIGN": ["DESIGN-TEXT", "DESIGN-FONT", "DESIGN-COLOR", "DESIGN-SIZE", "DESIGN-POSITION"],
 }
 
+# 화면(상태)마다 기대값이 다른 검사 — 같은 페이지를 공유해도 화면별로 돌림
+SCREEN_SPECIFIC = {"SPEC-TEXT", "DESIGN"}
+
 _CAPTURE_TO_STATUS = {"SKIPPED": "SKIPPED", "BLOCKED": "BLOCKED", "FAILED": "BLOCKED"}
 
 
@@ -35,6 +38,8 @@ def check_capture(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRe
     for group, fn in ALL_CHECKS.items():
         if group in disabled:
             continue
+        if cap.shared_from and group not in SCREEN_SPECIFIC:
+            continue  # 같은 페이지의 페이지 단위 검사는 먼저 수집한 화면에서 1번만(반복 집계 방지)
         out.extend(r for r in fn(cap, config, rel) if r.check_id not in disabled)
     return out
 
