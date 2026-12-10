@@ -241,3 +241,28 @@ def test_no_baseline_capture_keeps_plain_design_result(tmp_path, snap_path):
     cfg = cfg.model_copy(update={"sources": cfg.sources.model_copy(update={"baseline_dir": tmp_path / "none"})})
     col = next(r for r in check_capture(_cap390(els), cfg, "c") if r.check_id == "DESIGN-COLOR" and r.status == "FAIL")
     assert "기준" not in col.message
+
+
+def _input_snapshot(tmp_path):
+    from autouiqa.sources.design_snapshot import DesignFrame, DesignNode, DesignSnapshot
+    def t(i, text, x, y, size, color):
+        return DesignNode(id=f"9:{i}", name=text, type="TEXT", path="", x=x, y=y, width=60, height=20, text=text,
+                          font_size=size, color=color)
+    fr = DesignFrame(file_key="FILEKEY", node_id="1:2", name="입력", width=390, height=844, nodes=[
+        t(1, "ex)재민", 61, 164, 17, "#8B95A1"),   # 입력칸 안 안내 문구(placeholder)
+        t(2, "재민", 66, 164, 17, "#333D4B"),      # 입력칸 안 입력값(수집 안 함 — 개인정보)
+        t(3, "재민", 28, 269, 16, "#212529")])     # 아래 목록의 참여자
+    p = tmp_path / "input.json"
+    p.write_text(DesignSnapshot(source="manual", created_at="t", frames=[fr]).model_dump_json(), encoding="utf-8")
+    return p
+
+
+def test_input_placeholder_and_value_are_not_mismatched(tmp_path):
+    # 2026-12-11 먹은만큼 최신 시안: 입력칸의 '재민'이 아래 목록 '재민'에 잘못 매핑돼 크기·색 FAIL, placeholder는 '화면에 없음'
+    els = [_el(0, "", x=61, y=165, w=134, h=26, tag="input", role="textbox",
+               form={"type": "text", "placeholder": "ex)재민", "disabled": False, "checked": None, "value_length": 2},
+               styles=_st(fontSize="17px", fontWeight="400", color="rgb(51, 61, 75)")),
+           _el(1, "재민", x=28, y=268, w=29, h=24, styles=_st(fontSize="16px", fontWeight="400", color="rgb(33, 37, 41)"))]
+    rs = [r for r in check_capture(_cap390(els), _cfg(tmp_path, _input_snapshot(tmp_path)), "c")
+          if r.check_id.startswith("DESIGN") and r.status != "PASS"]
+    assert rs == [], [r.message for r in rs]

@@ -79,8 +79,13 @@ def _el_text(el: Element) -> str:
     return norm(el.full_text or el.text or el.name or "")
 
 
+def _is_input(e: Element) -> bool:
+    return e.tag in ("input", "textarea") or e.role in ("textbox", "searchbox", "combobox")
+
+
 def map_nodes(frame: DesignFrame, cap: Capture) -> list[Mapping]:
     vis = [e for e in cap.elements if e.visible]
+    inputs = [e for e in vis if _is_input(e)]
     out = []
     for n in frame.nodes:
         m = _TESTID_NAME.match(n.name.strip())
@@ -92,6 +97,18 @@ def map_nodes(frame: DesignFrame, cap: Capture) -> list[Mapping]:
         if n.type != "TEXT" or not (n.text or "").strip():
             continue  # 이름 규칙이 없는 도형·그룹은 매핑하지 않음(장식일 수 있음)
         t = norm(n.text)
+        # 입력칸 안의 글자(2026-12-11 먹은만큼): 안내 문구(placeholder)는 입력칸에 매핑,
+        # 입력값은 수집하지 않으므로(개인정보) 비교 안 함 — 같은 글자의 다른 요소에 잘못 붙지 않게
+        ph = next((e for e in inputs if e.form and e.form.placeholder and norm(e.form.placeholder) == t), None)
+        if ph:
+            out.append(Mapping(n, ph, "medium", "placeholder"))
+            continue
+        cx, cy = n.x + n.width / 2, n.y + n.height / 2
+        box = next((e for e in inputs if e.bbox.x - 24 <= cx <= e.bbox.x + e.bbox.width + 24
+                    and e.bbox.y - 16 <= cy <= e.bbox.y + e.bbox.height + 16), None)
+        if box:
+            out.append(Mapping(n, None, "none", "input-value"))
+            continue
         same = [e for e in vis if norm(e.text) == t or (e.full_text and norm(e.full_text) == t)]
         # 글자를 가진 가장 안쪽 요소만(부모 full_text와 자식 text가 같이 잡히는 것 방지)
         same = [e for e in same if norm(e.text) == t] or same
@@ -200,6 +217,8 @@ def _check_design(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRe
         n, el, conf = mp.node, mp.el, mp.confidence
         label = f"'{n.name}'"
         if el is None:
+            if mp.method == "input-value":
+                continue  # 입력값은 수집하지 않음 — 비교 불가
             if n.type == "TEXT" and n.text:
                 add("DESIGN-TEXT", RULE_TEXT, "REVIEW_REQUIRED",
                     f"디자인 문구 '{norm(n.text)[:40]}'가 화면에 없음 — 다른 상태 화면이거나 빠짐",
@@ -212,7 +231,7 @@ def _check_design(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRe
 
         # 문구
         if n.type == "TEXT" and n.text:
-            dt, at = norm(n.text), _el_text(el)
+            dt, at = norm(n.text), (norm(el.form.placeholder) if mp.method == "placeholder" else _el_text(el))
             if dt != at and dt != norm(el.text):
                 if at in spec or norm(el.text) in spec:
                     found.add("DESIGN-TEXT")
@@ -245,9 +264,9 @@ def _check_design(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckRe
                     f"{label} 글꼴 '{n.font_family}'가 화면 font-family에 없음(대체 글꼴일 수 있음)",
                     n, el, expected=n.font_family, actual=el.styles.get("fontFamily"), confidence="medium",
                     target=f"design:{n.id}:family")
-            # 글자색
+            # 글자색 (placeholder 색은 계산 스타일에 없어 비교 안 함)
             dc, ac = parse_css_color(n.color), parse_css_color(el.styles.get("color"))
-            if dc and ac and dc[3] > 0.99 and ac[3] > 0.99:
+            if mp.method != "placeholder" and dc and ac and dc[3] > 0.99 and ac[3] > 0.99:
                 d = delta_e(dc, ac)
                 if d > tol.color_delta_e:
                     add("DESIGN-COLOR", RULE_COLOR, fail_or_review,
