@@ -206,3 +206,38 @@ def test_figma_rest_requires_env_token_and_builds_url(monkeypatch, tmp_path, sna
 
 def test_snapshot_module_has_no_network():
     assert "urllib" not in open(ds.__file__, encoding="utf-8").read()
+
+
+def _with_baseline(tmp_path, snap_path, base_els):
+    cfg = _cfg(tmp_path, snap_path)
+    base = tmp_path / "base"
+    cfg = cfg.model_copy(update={"sources": cfg.sources.model_copy(update={"baseline_dir": base})})
+    stem = base / "home" / "chromium_m"
+    stem.parent.mkdir(parents=True)
+    stem.with_suffix(".capture.json").write_text(_cap390(base_els).model_dump_json(), encoding="utf-8")
+    return cfg
+
+
+def test_design_difference_known_at_baseline_is_review_and_new_one_fails(tmp_path, snap_path):
+    # 2026-12-11 먹은만큼: 시안이 오래돼 정상 앱도 시안 대비 FAIL 27 — 기준 승인 때부터 있던 차이는 '알려진 차이'로
+    old = _matching_els()
+    old[0]["styles"] = _st(color="rgb(51, 61, 75)")  # 승인 때부터 시안(#333333)과 다른 색
+    cfg = _with_baseline(tmp_path, snap_path, old)
+    same = [r for r in check_capture(_cap390(old), cfg, "c") if r.check_id == "DESIGN-COLOR" and r.status != "PASS"]
+    assert [r.status for r in same] == ["REVIEW_REQUIRED"] and "기준 화면 승인 때부터" in same[0].message
+    now = _matching_els()
+    now[0]["styles"] = _st(color="rgb(225, 29, 72)")  # 이번에 다른 색으로 바뀜
+    now[1]["styles"] = _st(fontSize="13px", fontWeight="700")  # 기준 때는 없던 차이
+    rs = [r for r in check_capture(_cap390(now), cfg, "c") if r.status == "FAIL"]
+    col = next(r for r in rs if r.check_id == "DESIGN-COLOR")
+    assert "기준 화면 때 #333D4B" in col.message
+    assert any(r.check_id == "DESIGN-FONT" and "기준 화면엔 없던 차이" in r.message for r in rs)
+
+
+def test_no_baseline_capture_keeps_plain_design_result(tmp_path, snap_path):
+    els = _matching_els()
+    els[0]["styles"] = _st(color="rgb(255, 0, 0)")
+    cfg = _cfg(tmp_path, snap_path)
+    cfg = cfg.model_copy(update={"sources": cfg.sources.model_copy(update={"baseline_dir": tmp_path / "none"})})
+    col = next(r for r in check_capture(_cap390(els), cfg, "c") if r.check_id == "DESIGN-COLOR" and r.status == "FAIL")
+    assert "기준" not in col.message
