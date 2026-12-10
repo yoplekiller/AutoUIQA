@@ -3,7 +3,7 @@
 기획서·Figma 디자인·실제 화면을 비교해 텍스트·UI 결함을 **규칙 기반으로** 찾는 Python CLI를 목표로 합니다.
 단순 스크린샷 비교가 아니라, 결과마다 기획서·디자인·검증 규칙 근거를 남기는 것이 목적입니다.
 
-> **현재 상태 (2026-12-10): Phase 1 — 설정 검증, 화면 수집, 규칙 검사, 증빙 이미지·HTML 리포트까지.** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 비교는 아직 없습니다.
+> **현재 상태 (2026-12-10): Phase 1 — 설정 검증, 화면 수집, 규칙 검사, 증빙 이미지·HTML 리포트까지.** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 디자인 비교는 스냅샷 JSON 기준으로 구현했고, 실제 Figma 파일 연결은 아직 검증 전입니다.
 > 탐지율·공수 절감 효과는 측정 전입니다. 설계: [docs/DESIGN.md](docs/DESIGN.md)
 
 ## 지금 되는 것
@@ -38,6 +38,10 @@ screens:
       - {action: fill, role: textbox, value: " 재민"}
       - {action: click, role: button, name: 추가}
 ```
+
+디자인 비교(Phase 2): `figma-snapshot`(환경변수 FIGMA_TOKEN)으로 Figma 프레임을 JSON으로 고정한 뒤, 화면 설정에 `figma: {file_key, node_id}`와 `sources.design_snapshot`을 지정합니다.
+레이어 이름을 `#testid값`으로 지으면 화면 요소와 확실하게 짝지어집니다. 글자만 비슷하게 짝지어진 경우는 결함으로 단정하지 않고 "확인 필요"로 둡니다.
+기획서와 디자인 문구가 서로 다르면 "근거 충돌(SOURCE_CONFLICT)"로 따로 표시합니다.
 
 결과: `report.html`(결함 묶음·증빙 이미지·검사 범위표), `defects.json`, `checks.json`. 증빙 이미지는 원본 스크린샷을 수정하지 않고 별도 파일로 만듭니다.
 

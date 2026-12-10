@@ -9,12 +9,15 @@
   python -m autouiqa check <config> <run 폴더>   수집 결과에 규칙 검사 → <run 폴더>/checks.json
   python -m autouiqa report <run 폴더>            결함 묶음·증빙 이미지·report.html·defects.json
   python -m autouiqa run <config>                collect + check + report
+  python -m autouiqa figma-snapshot <config> --out <json>
+                                        Figma REST(환경변수 FIGMA_TOKEN)로 디자인 스냅샷 저장 — 외부 호출
 """
 
 import argparse
 import sys
 from pathlib import Path
 
+import yaml
 from pydantic import ValidationError
 
 from autouiqa import __version__
@@ -69,6 +72,9 @@ def _cmd_validate(args) -> int:
     except FileNotFoundError:
         print(f"[오류] 설정 파일이 없습니다: {args.config}")
         return 2
+    except yaml.YAMLError as e:
+        print(f"[오류] YAML 형식 오류: {str(e).splitlines()[0]}")
+        return 2
     except ValidationError as e:
         print(f"[오류] 설정 검증 실패 ({e.error_count()}건)")
         for err in e.errors():
@@ -103,7 +109,7 @@ def _cmd_collect(args) -> int:
 def _load_or_report(path):
     try:
         return load_config(path)
-    except (FileNotFoundError, ValidationError) as e:
+    except (FileNotFoundError, ValidationError, yaml.YAMLError) as e:
         print(f"[오류] 설정을 읽을 수 없습니다 — 먼저 validate로 확인하세요: {type(e).__name__}")
         return None
 
@@ -135,8 +141,30 @@ def _cmd_report(args) -> int:
 
 
 def _print_report(out, defects):
-    n_fail = sum(1 for d in defects if d.status == "FAIL")
-    print(f"리포트: {out}  (결함 {n_fail}건 · 확인 필요 {len(defects) - n_fail}건, 같은 결함은 1건으로 묶음)")
+    n = {k: sum(1 for d in defects if d.status == k) for k in ("FAIL", "SOURCE_CONFLICT", "REVIEW_REQUIRED")}
+    print(f"리포트: {out}  (결함 {n['FAIL']}건 · 근거 충돌 {n['SOURCE_CONFLICT']}건 · 확인 필요 {n['REVIEW_REQUIRED']}건,"
+          " 같은 결함은 1건으로 묶음)")
+
+
+def _cmd_figma(args) -> int:
+    from autouiqa.sources.figma_rest import FigmaError, fetch_snapshot
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    out = Path(args.out)
+    if out.exists() and not args.overwrite:
+        print(f"[중단] 이미 있습니다: {out} (--overwrite로 덮어쓰기)")
+        return 1
+    try:
+        snap = fetch_snapshot(config)
+    except FigmaError as e:
+        print(f"[오류] {e}")
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(snap.model_dump_json(indent=1), encoding="utf-8")
+    print(f"디자인 스냅샷 저장: {out}  프레임 {len(snap.frames)}개, 레이어 {sum(len(f.nodes) for f in snap.frames)}개")
+    print("  설정의 sources.design_snapshot에 이 파일을 지정하세요.")
+    return 0
 
 
 def _cmd_run(args) -> int:
@@ -189,5 +217,10 @@ def main(argv: list[str] | None = None) -> int:
         p_run.add_argument(a, action="append")
     p_run.add_argument("--out", default="runs")
     p_run.set_defaults(func=_cmd_run)
+    p_fig = sub.add_parser("figma-snapshot", help="Figma REST로 디자인 스냅샷 저장(FIGMA_TOKEN 필요)")
+    p_fig.add_argument("config")
+    p_fig.add_argument("--out", required=True)
+    p_fig.add_argument("--overwrite", action="store_true")
+    p_fig.set_defaults(func=_cmd_figma)
     args = parser.parse_args(argv)
     return args.func(args)

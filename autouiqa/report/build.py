@@ -17,7 +17,7 @@ from autouiqa import __version__
 from autouiqa.models import Capture, CheckReport, CheckResult, Evidence, RunManifest
 from autouiqa.report.evidence import make_evidence
 
-ORDER = {"FAIL": 0, "REVIEW_REQUIRED": 1}
+ORDER = {"FAIL": 0, "SOURCE_CONFLICT": 1, "REVIEW_REQUIRED": 2}  # 리포트에 카드로 올리는 판정
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -112,6 +112,7 @@ main{padding:20px 32px;max-width:1200px}
 .card.FAIL{border-left-color:#dc2626} .card.REVIEW_REQUIRED{border-left-color:#ea8c00}
 .badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;margin-right:6px;background:#eaeef2}
 .badge.FAIL{background:#fde2e2;color:#a40e26} .badge.REVIEW_REQUIRED{background:#fff1d6;color:#8a4b00}
+.card.SOURCE_CONFLICT{border-left-color:#7c3aed} .badge.SOURCE_CONFLICT{background:#ede4ff;color:#5b21b6}
 .title{font-size:15px;font-weight:600;margin:6px 0}
 table.kv{border-collapse:collapse;font-size:13px;margin:8px 0} table.kv td{padding:3px 10px 3px 0;vertical-align:top}
 table.kv td:first-child{color:#57606a;white-space:nowrap}
@@ -199,6 +200,7 @@ def _coverage_table(report: CheckReport) -> str:
 def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect]) -> str:
     n_fail = sum(1 for d in defects if d.status == "FAIL")
     n_rev = sum(1 for d in defects if d.status == "REVIEW_REQUIRED")
+    n_conf = sum(1 for d in defects if d.status == "SOURCE_CONFLICT")
     counts = "".join(f'<div class="count">{e(STATUS_KO.get(k, k))} (개별)<b>{v}</b></div>'
                      for k, v in sorted(report.counts.items(), key=lambda kv: COUNT_ORDER.index(kv[0])
                                         if kv[0] in COUNT_ORDER else 99))
@@ -213,12 +215,13 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
 도구 {e(__version__)} · 설정 해시 {e(report.config_sha256[:12])}</div></header>
 <main>
 <div class="notice">모바일·WebKit 결과는 Playwright 에뮬레이션입니다(실기기·실제 Safari 아님). 규칙 기반 판정이며,
-"확인 필요"는 결함이 아닐 수 있습니다. 결함 수는 브라우저·화면 크기가 달라도 같은 결함을 1건으로 묶은 수입니다.</div>
+"확인 필요"는 결함이 아닐 수 있고, "근거 충돌"은 기획서와 디자인이 서로 달라 어느 쪽이 맞는지 사람이 정해야 하는 항목입니다. 결함 수는 브라우저·화면 크기가 달라도 같은 결함을 1건으로 묶은 수입니다.</div>
 {warn}
-<div class="counts"><div class="count">결함 묶음<b>{n_fail}</b></div><div class="count">확인 필요 묶음<b>{n_rev}</b></div>{counts}</div>
+<div class="counts"><div class="count">결함 묶음<b>{n_fail}</b></div><div class="count">근거 충돌 묶음<b>{n_conf}</b></div><div class="count">확인 필요 묶음<b>{n_rev}</b></div>{counts}</div>
 {f'<div class="meta">꺼 둔 검사: {e(", ".join(report.disabled_checks))}</div>' if report.disabled_checks else ''}
-<h2>결함·확인 필요</h2>
+<h2>결함·근거 충돌·확인 필요</h2>
 <div class="filter"><label><input type="checkbox" value="FAIL" checked> 결함</label>
+<label><input type="checkbox" value="SOURCE_CONFLICT" checked> 근거 충돌</label>
 <label><input type="checkbox" value="REVIEW_REQUIRED" checked> 확인 필요</label></div>
 {cards}
 <h2>검사 범위</h2>

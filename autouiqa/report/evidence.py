@@ -16,7 +16,7 @@ from autouiqa.models import Capture, CheckResult
 
 PAD_CSS = 120  # 결함 주변 맥락(CSS px)
 MAX_W_CSS = 900  # 너무 큰 요소는 잘라낸 이미지 폭 제한
-COLORS = {"FAIL": (220, 38, 38), "REVIEW_REQUIRED": (234, 140, 0)}
+COLORS = {"FAIL": (220, 38, 38), "REVIEW_REQUIRED": (234, 140, 0), "SOURCE_CONFLICT": (124, 58, 237)}
 
 
 @dataclass

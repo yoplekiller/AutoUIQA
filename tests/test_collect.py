@@ -266,3 +266,34 @@ def test_env_value_missing_is_blocked(site_url, tmp_path, monkeypatch):
     monkeypatch.setenv("AUQ_TEST_PW", "s3cr3t-value")
     cap = _run_flow(site_url, tmp_path / "b", [{"action": "fill", "selector": "#name", "value_env": "AUQ_TEST_PW"}])
     assert cap.status == "OK" and "s3cr3t" not in cap.model_dump_json()
+
+
+def test_design_check_on_real_browser_styles(site_url, tmp_path):
+    """실제 브라우저 계산 스타일(px·rgb·font-weight 문자열)이 디자인 비교에서 제대로 읽히는지."""
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    from autouiqa.checks.engine import run_checks
+    from autouiqa.collect.browser import collect
+    from autouiqa.sources.design_snapshot import snapshot_from_rest
+    frame = {"x": 0, "y": 0, "width": 390, "height": 844}
+    rest = {"version": "1", "nodes": {"9:1": {"document": {
+        "id": "9:1", "name": "flow", "type": "FRAME", "absoluteBoundingBox": frame, "children": [
+            {"id": "9:2", "name": "title", "type": "TEXT", "characters": "참여자 등록",
+             "absoluteBoundingBox": {"x": 8, "y": 21, "width": 200, "height": 37},
+             "style": {"fontSize": 24, "fontWeight": 700},
+             "fills": [{"type": "SOLID", "color": {"r": 0, "g": 0, "b": 0, "a": 1}}]},
+        ]}}}}
+    snap = tmp_path / "design.json"
+    snap.write_text(snapshot_from_rest([("K", rest)]).model_dump_json(), encoding="utf-8")
+    cfg = ProjectConfig.model_validate({
+        "name": "d", "base_url": site_url,
+        "viewports": [{"name": "390", "width": 390, "height": 844, "is_mobile": True}],
+        "screens": [{"id": "s", "name": "상태", "url": "/flow.html", "figma": {"file_key": "K", "node_id": "9:1"}}],
+        "sources": {"design_snapshot": str(snap)},
+    })
+    out_dir, _ = collect(cfg, tmp_path / "runs", run_id="d")
+    rs = [r for r in run_checks(cfg, out_dir).results if r.check_id.startswith("DESIGN")]
+    font = [r for r in rs if r.check_id == "DESIGN-FONT" and r.status == "FAIL"]
+    assert [(r.expected, r.actual) for r in font] == [("24px", "32px")]  # h1 기본 2em = 32px
+    assert next(r for r in rs if r.check_id == "DESIGN-COLOR").status == "PASS"  # 검정 = rgb(0, 0, 0)
+    assert next(r for r in rs if r.check_id == "DESIGN-TEXT").status == "PASS"

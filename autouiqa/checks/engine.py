@@ -6,11 +6,12 @@ from pathlib import Path
 
 from autouiqa import __version__
 from autouiqa.checks.rules import DOM_CHECKS, make
+from autouiqa.checks.design import check_design
 from autouiqa.checks.spec_text import check_spec_text
 from autouiqa.config import ProjectConfig
 from autouiqa.models import Capture, CheckReport, CheckResult, RunManifest
 
-ALL_CHECKS = {**DOM_CHECKS, "SPEC-TEXT": check_spec_text}
+ALL_CHECKS = {**DOM_CHECKS, "SPEC-TEXT": check_spec_text, "DESIGN": check_design}
 # 검사 그룹 → 실제로 나오는 check_id (disabled에 어느 쪽을 써도 되게)
 CHECK_IDS = {
     "TEXT-TRUNCATION": ["TEXT-TRUNCATION"],
@@ -19,6 +20,7 @@ CHECK_IDS = {
     "IMAGE": ["IMAGE-LOAD", "IMAGE-RATIO", "IMAGE-ALT"],
     "RUNTIME-ERROR": ["RUNTIME-ERROR"],
     "SPEC-TEXT": ["SPEC-TEXT"],
+    "DESIGN": ["DESIGN-TEXT", "DESIGN-FONT", "DESIGN-COLOR", "DESIGN-SIZE", "DESIGN-POSITION"],
 }
 
 _CAPTURE_TO_STATUS = {"SKIPPED": "SKIPPED", "BLOCKED": "BLOCKED", "FAILED": "BLOCKED"}
@@ -59,7 +61,7 @@ def group_failures(results: list[CheckResult]) -> dict[str, list[CheckResult]]:
     """브라우저·viewport가 달라도 같은 결함(fingerprint)은 한 묶음 — 리포트(1-4)에서 1건으로 셈."""
     groups: dict[str, list[CheckResult]] = {}
     for r in results:
-        if r.status in ("FAIL", "REVIEW_REQUIRED"):
+        if r.status in ("FAIL", "SOURCE_CONFLICT", "REVIEW_REQUIRED"):
             groups.setdefault(r.fingerprint, []).append(r)
     return groups
 
@@ -69,7 +71,7 @@ def dump_summary(report: CheckReport) -> str:
     lines = [f"검사 결과 {report.counts}  (같은 결함 묶음 {len(groups)}건)"]
     if not report.config_matches_run:
         lines.append("  [주의] 수집할 때와 설정 파일이 다릅니다 — 결과 해석 주의")
-    order = {"FAIL": 0, "REVIEW_REQUIRED": 1}
+    order = {"FAIL": 0, "SOURCE_CONFLICT": 1, "REVIEW_REQUIRED": 2}
     worst = {fp: min(rs, key=lambda x: order[x.status]) for fp, rs in groups.items()}  # 묶음 안에서 가장 나쁜 판정
     for fp, rs in sorted(groups.items(), key=lambda kv: (order[worst[kv[0]].status], worst[kv[0]].check_id)):
         r = worst[fp]

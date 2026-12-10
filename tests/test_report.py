@@ -103,3 +103,13 @@ def test_report_requires_checks(tmp_path):
     (run / "checks.json").unlink()
     with pytest.raises(FileNotFoundError):
         build_report(run)
+
+
+def test_source_conflict_gets_its_own_card(tmp_path):
+    results = [_res(status="REVIEW_REQUIRED", fp="r"), _res(status="SOURCE_CONFLICT", fp="c", msg="기획서와 디자인이 다름"),
+               _res(fp="f")]
+    run, *_ = _write_run(tmp_path, results=results)
+    out, defects = build_report(run)
+    assert [d.status for d in defects] == ["FAIL", "SOURCE_CONFLICT", "REVIEW_REQUIRED"]
+    page = out.read_text(encoding="utf-8")
+    assert 'data-status="SOURCE_CONFLICT"' in page and "근거 충돌 묶음" in page

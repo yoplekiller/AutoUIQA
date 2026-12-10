@@ -149,3 +149,11 @@ def test_step_validation():
             _cfg(screens=[{"id": "a", "name": "1", "url": "/", "steps": [st]}])
     assert _cfg(safety={"read_only": False}, screens=[{"id": "a", "name": "1", "url": "/", "steps": [
         {"action": "click", "text": "결제", "allow_state_change": True}]}])
+
+
+def test_cli_reports_yaml_syntax_error(tmp_path, capsys):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("name: [x\n", encoding="utf-8")
+    assert main(["validate", str(bad)]) == 2
+    assert main(["figma-snapshot", str(bad), "--out", str(tmp_path / "o.json")]) == 2
+    assert "YAML" in capsys.readouterr().out and not (tmp_path / "o.json").exists()
