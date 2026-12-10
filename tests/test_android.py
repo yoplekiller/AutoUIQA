@@ -82,3 +82,14 @@ def test_row_cut_by_screen_edge_marked_clipped_and_not_touch_flagged(tmp_path):
                                         "screens": [{"id": "home", "name": "홈", "url": "/"}]})
     touch = [r for r in check_capture(_android_cap(els), cfg, "c") if r.check_id == "A11Y-TOUCH-TARGET"]
     assert [r.status for r in touch] == ["PASS"]  # Modes 제외, Sound·Back은 충분히 큼
+
+
+def test_popup_window_covering_screen_is_detected():
+    # 2026-12-11 실기기(컬리 앱): 광고 팝업이 홈을 덮어 uiautomator가 팝업 창만 줌 → 기획서 문구 24개를 '화면에 없음'으로 잘못 표시
+    from autouiqa.collect.android import overlay_reason
+    popup = """<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[91,587][989,1766]" text="" resource-id="com.dbs.kurly.m2:id/action_bar_root" content-desc="" clickable="false" checkable="false" package="com.dbs.kurly.m2">
+      <node class="android.widget.Button" bounds="[789,1629][957,1755]" text="닫기" resource-id="android:id/button1" content-desc="" clickable="true" checkable="false"/>
+    </node></hierarchy>"""
+    reason = overlay_reason(popup, 1080, 2400)
+    assert reason and "팝업" in reason and "닫기" in reason
+    assert overlay_reason(XML, 1080, 2400) is None  # 전체 화면 앱은 정상
