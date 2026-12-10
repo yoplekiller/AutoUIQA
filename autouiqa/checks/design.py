@@ -134,6 +134,42 @@ def _snapshot(config: ProjectConfig):
 
 
 def check_design(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckResult]:
+    """디자인 비교. 기준 화면(approve)에 수집 데이터가 있으면 그때부터 있던 차이는 '알려진 차이'(확인 필요)로 낮추고,
+    새로 생기거나 값이 바뀐 차이만 FAIL로 둔다 — 시안이 실제 앱보다 오래됐을 때 새 결함이 묻히지 않게(2026-12-11)."""
+    out = _check_design(cap, config, rel)
+    base = _baseline_capture(cap, config)
+    if base is None or not any(r.status == "FAIL" for r in out):
+        return out
+    before = {r.fingerprint: r for r in _check_design(base, config, rel) if r.status == "FAIL"}
+    marked = []
+    for r in out:
+        if r.status == "FAIL":
+            b = before.get(r.fingerprint)
+            if b is not None and b.actual == r.actual:
+                r = r.model_copy(update={"status": "REVIEW_REQUIRED", "severity": "low",
+                                         "message": f"[기준 화면 승인 때부터 있던 차이] {r.message} — 시안이 오래됐거나 알려진 차이"})
+            elif b is not None:
+                r = r.model_copy(update={"message": f"{r.message} — 기준 화면 때 {b.actual}, 이번에 바뀜"})
+            else:
+                r = r.model_copy(update={"message": f"{r.message} — 기준 화면엔 없던 차이"})
+        marked.append(r)
+    return marked
+
+
+def _baseline_capture(cap: Capture, config: ProjectConfig) -> Capture | None:
+    bd = config.sources.baseline_dir
+    if not bd:
+        return None
+    p = bd / cap.screen_id / f"{cap.browser}_{cap.viewport.name}.capture.json"
+    if not p.exists():
+        return None
+    try:
+        return Capture.model_validate_json(p.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+
+
+def _check_design(cap: Capture, config: ProjectConfig, rel: str) -> list[CheckResult]:
     screen = next((s for s in config.screens if s.id == cap.screen_id), None)
     ids = ("DESIGN-TEXT",)
     if not screen or not screen.figma or not config.sources.design_snapshot:

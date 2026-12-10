@@ -209,6 +209,13 @@ def approve(config: ProjectConfig, run_dir: Path, screens: list[str] | None = No
                 if p.exists():
                     shutil.move(str(p), str(hist / p.name))
         shutil.copyfile(shot, png)
+        # 요소 데이터도 함께 — 디자인 비교에서 '승인 때부터 있던 차이'를 가려내는 데 씀
+        cap_json = png.with_suffix(".capture.json")
+        if cap_json.exists():
+            hist = base_dir / "_history" / stamp / cap.screen_id
+            hist.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(cap_json), str(hist / cap_json.name))
+        cap_json.write_text(cap.model_dump_json(), encoding="utf-8")
         meta.write_text(json.dumps({
             "screen_id": cap.screen_id, "browser": cap.browser, "browser_version": cap.browser_version,
             "viewport": cap.viewport.name, "platform": cap.platform, "run_id": manifest.run_id,
