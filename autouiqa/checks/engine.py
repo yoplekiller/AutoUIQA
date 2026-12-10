@@ -8,6 +8,7 @@ from autouiqa import __version__
 from autouiqa.checks.rules import DOM_CHECKS, make
 from autouiqa.checks.design import check_design
 from autouiqa.checks.spec_text import check_spec_text
+from autouiqa.checks.visual import check_visual
 from autouiqa.config import ProjectConfig
 from autouiqa.models import Capture, CheckReport, CheckResult, RunManifest
 
@@ -21,6 +22,7 @@ CHECK_IDS = {
     "RUNTIME-ERROR": ["RUNTIME-ERROR"],
     "SPEC-TEXT": ["SPEC-TEXT"],
     "DESIGN": ["DESIGN-TEXT", "DESIGN-FONT", "DESIGN-COLOR", "DESIGN-SIZE", "DESIGN-POSITION"],
+    "VISUAL": ["VISUAL-DIFF"],
 }
 
 # 화면(상태)마다 기대값이 다른 검사 — 같은 페이지를 공유해도 화면별로 돌림
@@ -50,6 +52,9 @@ def run_checks(config: ProjectConfig, run_dir: Path, config_path: Path | None = 
     for rel in manifest.captures:
         cap = Capture.model_validate_json((run_dir / rel).read_text(encoding="utf-8"))
         results.extend(check_capture(cap, config, rel))
+        # 시각 회귀는 스크린샷 파일이 필요해 run 폴더를 받음. 같은 페이지 공유 capture는 먼저 연 화면에서 1번
+        if cap.status == "OK" and not cap.shared_from and not {"VISUAL", "VISUAL-DIFF"} & set(config.checks.disabled):
+            results.extend(check_visual(cap, config, rel, run_dir))
     cfg_hash = hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path and config_path.exists() else ""
     counts: dict[str, int] = {}
     for r in results:

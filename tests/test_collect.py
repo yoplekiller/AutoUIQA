@@ -354,3 +354,41 @@ def test_same_page_screens_load_once_and_page_checks_not_repeated(tmp_path):
         assert "공유" in (out_dir / "report.html").read_text(encoding="utf-8")
     finally:
         server.shutdown()
+
+
+# ── 시각 회귀 (Phase 3-1) ──
+def test_visual_regression_unchanged_passes_and_text_change_found(tmp_path):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    import shutil
+    from autouiqa.checks.engine import run_checks
+    from autouiqa.checks.visual import approve
+    from autouiqa.collect.browser import collect
+    site = tmp_path / "site"
+    shutil.copytree(SITE, site)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
+    handler.log_message = lambda *a, **k: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        cfg = ProjectConfig.model_validate({
+            "name": "v", "base_url": f"http://127.0.0.1:{server.server_address[1]}",
+            "viewports": [{"name": "m", "width": 390, "height": 844, "is_mobile": True}],
+            "screens": [{"id": "home", "name": "홈", "url": "/index.html"}],
+            "sources": {"baseline_dir": str(tmp_path / "base")},
+        })
+        run1, _ = collect(cfg, tmp_path / "runs", run_id="r1")
+        approve(cfg, run1)
+        run2, _ = collect(cfg, tmp_path / "runs", run_id="r2")  # 바꾼 것 없음 → 오탐 없어야 함
+        vis = [r for r in run_checks(cfg, run2).results if r.check_id == "VISUAL-DIFF"]
+        assert [r.status for r in vis] == ["PASS"], [r.message for r in vis]
+
+        page = site / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace("오늘 누가 같이 먹었나요?", "오늘 누구랑 먹었나요?"),
+                        encoding="utf-8")
+        run3, _ = collect(cfg, tmp_path / "runs", run_id="r3")
+        vis = [r for r in run_checks(cfg, run3).results if r.check_id == "VISUAL-DIFF"]
+        assert vis and all(r.status == "REVIEW_REQUIRED" for r in vis)
+        assert any("오늘 누구랑" in r.message for r in vis), [r.message for r in vis]
+    finally:
+        server.shutdown()

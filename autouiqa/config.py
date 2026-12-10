@@ -116,6 +116,8 @@ class Tolerances(_Strict):
     font_size_px: float = Field(default=0.5, ge=0)
     color_delta_e: float = Field(default=2.0, ge=0)
     image_ratio: float = Field(default=0.02, ge=0, le=1)  # 원본 대비 표시 비율 허용 차이
+    visual_pixel_threshold: int = Field(default=24, ge=0, le=255)  # 기준 화면 비교: 채널 차이가 이 이하면 같은 픽셀
+    visual_min_area_px: float = Field(default=16.0, ge=0)  # 이보다 작은 바뀐 영역(CSS px²)은 잡음으로 무시
 
 
 class Mask(_Strict):

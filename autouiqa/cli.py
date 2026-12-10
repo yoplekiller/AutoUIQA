@@ -167,6 +167,21 @@ def _cmd_figma(args) -> int:
     return 0
 
 
+def _cmd_approve(args) -> int:
+    from autouiqa.checks.visual import ApproveError, approve
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    try:
+        written = approve(config, Path(args.run_dir), screens=args.screen, overwrite=args.overwrite)
+    except ApproveError as e:
+        print(f"[중단] {e}")
+        return 1
+    print(f"기준 화면 승인: {len(written)}장 → {config.sources.baseline_dir}")
+    print("  다음 실행부터 이 화면과 비교합니다(바뀐 영역은 확인 필요로 표시).")
+    return 0
+
+
 def _cmd_run(args) -> int:
     from autouiqa.checks.engine import dump_summary, run_checks
     from autouiqa.collect.browser import collect
@@ -217,6 +232,12 @@ def main(argv: list[str] | None = None) -> int:
         p_run.add_argument(a, action="append")
     p_run.add_argument("--out", default="runs")
     p_run.set_defaults(func=_cmd_run)
+    p_apr = sub.add_parser("approve", help="리포트를 확인한 수집 결과의 스크린샷을 기준 화면으로 승인")
+    p_apr.add_argument("config")
+    p_apr.add_argument("run_dir")
+    p_apr.add_argument("--screen", action="append")
+    p_apr.add_argument("--overwrite", action="store_true", help="기존 기준을 교체(기존 것은 _history로 이동)")
+    p_apr.set_defaults(func=_cmd_approve)
     p_fig = sub.add_parser("figma-snapshot", help="Figma REST로 디자인 스냅샷 저장(FIGMA_TOKEN 필요)")
     p_fig.add_argument("config")
     p_fig.add_argument("--out", required=True)
