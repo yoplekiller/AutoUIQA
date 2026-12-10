@@ -7,3 +7,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+
+# 실제 서비스 관찰 기반 기획서·캡처 — 공개 레포에 올리지 않음
+projects/kurly/
