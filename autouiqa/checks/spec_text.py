@@ -122,7 +122,28 @@ def check_spec_text(cap: Capture, config: ProjectConfig, rel: str) -> list[Check
         quotes = [q for q in quotes if q.text in wanted]
     cands = list(_candidates(cap))
     visible = [(el, t) for el, t in cands if el.visible]
-    page_key = key(" ".join(t for _, t in visible))
+    vkeys = [key(t) for _, t in visible]
+    page_key = " ".join(vkeys)
+
+    def split_match(qk: str) -> bool:
+        """문구가 여러 요소에 걸치거나 긴 문장의 일부일 때.
+        1) 연속한 요소 글자를 통째로 이어 붙인 것이 문구와 같으면 일치.
+        2) 여러 단어 문구(띄어쓰기 포함)는 화면 글자 안에서 단어 경계에 맞으면 일치(컬리: 긴 문장 앞부분 인용).
+        한 단어 문구가 더 긴 요소의 일부로만 있으면 불일치 — 2026-12-10 에뮬레이터에서 "Notification"이
+        "Notifications"·"Notification history" 안에서 통과하던 것(예전엔 단순 부분 문자열)."""
+        for a in range(len(vkeys)):
+            joined = vkeys[a]
+            for b in range(a + 1, min(a + 8, len(vkeys))):
+                joined = joined + " " + vkeys[b]
+                if joined == qk:
+                    return True
+                if len(joined) > len(qk):
+                    break
+        if " " not in qk:
+            return False
+        lb = r"(?<!\w)" if re.match(r"\w", qk[0]) else ""
+        rb = r"(?!\w)" if re.match(r"\w", qk[-1]) else ""
+        return re.search(lb + re.escape(qk) + rb, page_key) is not None
 
     for q in quotes:
         ev = [Evidence(type="SPECIFICATION", ref=f"{q.file}#{q.section} (줄 {q.line})", quote=q.text)]
@@ -137,8 +158,8 @@ def check_spec_text(cap: Capture, config: ProjectConfig, rel: str) -> list[Check
         if exact:
             out.append(make("SPEC-TEXT", RULE, cap, rel, "PASS", f"'{q.text}' 일치", el=exact[0], actual=exact[1], **kw))
             continue
-        # 긴 문구(6자 이상)가 형제 요소로 쪼개져 있으면 페이지 글자 안에 그대로 있을 때만 일치(띄어쓰기 차이는 결함이라 무시하지 않음)
-        if not pat and len(q.text) >= 6 and qk in page_key:
+        # 긴 문구(6자 이상)가 여러 요소에 걸치거나 긴 문장의 일부면 단어 경계에서 맞을 때만 일치(띄어쓰기 차이는 결함이라 무시하지 않음)
+        if not pat and len(q.text) >= 6 and split_match(qk):
             out.append(make("SPEC-TEXT", RULE, cap, rel, "PASS", f"'{q.text}' 일치(여러 요소에 걸침)",
                             actual=q.text, confidence="medium", **kw))
             continue

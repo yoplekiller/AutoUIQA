@@ -3,8 +3,8 @@
 기획서·Figma 디자인·실제 화면을 비교해 텍스트·UI 결함을 **규칙 기반으로** 찾는 Python CLI를 목표로 합니다.
 단순 스크린샷 비교가 아니라, 결과마다 기획서·디자인·검증 규칙 근거를 남기는 것이 목적입니다.
 
-> **현재 상태 (2026-12-10): Phase 1(수집·규칙 검사·리포트) + Phase 2(디자인 비교) + Phase 3-1(시각 회귀) + 3-2(반응형: 글자 겹침·터치 영역) + 3-3(접근성: axe-core) + Phase 5(AutoTC·DefectLens·Jira 파일 연동).** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 디자인 비교는 스냅샷 JSON 기준으로 구현했고, 실제 Figma 파일 연결은 아직 검증 전입니다.
-> 탐지율·공수 절감 효과는 측정 전입니다. 설계: [docs/DESIGN.md](docs/DESIGN.md)
+> **현재 상태 (2026-12-10): Phase 1(수집·규칙 검사·리포트) + Phase 2(디자인 비교) + Phase 3-1(시각 회귀) + 3-2(반응형: 글자 겹침·터치 영역) + 3-3(접근성: axe-core) + Phase 4(AI 보조 — Mock으로만 검증, 실제 AI 호출 전) + Phase 5(AutoTC·DefectLens·Jira 파일 연동) + Phase 6(Android 화면 수집, 에뮬레이터로 확인).** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 디자인 비교는 스냅샷 JSON 기준으로 구현했고, 실제 Figma 파일 연결은 아직 검증 전입니다.
+> 일부러 넣은 결함 12종 기준 검출 결과는 아래 "벤치마크"에 있습니다(실제 결함 탐지율이 아님). 공수 절감 효과는 측정 전입니다. 설계: [docs/DESIGN.md](docs/DESIGN.md)
 
 ## 지금 되는 것
 ```powershell
@@ -68,7 +68,29 @@ python -m autouiqa export runs\<시각> --defectlens out\defectlens --jira out\j
 ```
 DefectLens에는 아직 보관 폴더를 여는 기능이 없어 형식만 맞춘 상태입니다.
 
+AI 보조(Phase 4, 기본 꺼짐): "확인 필요" 결과마다 결함 주변을 잘라낸 이미지와 판정 메시지를 AI에 보내 **참고 의견**만 받습니다. 판정(상태)은 바꾸지 않고 근거에 `AI_SUGGESTED`로 붙습니다. 같은 결함 묶음은 한 번만, 실행당 `ai.max_calls` 상한, 기획서 원문·전체 화면은 보내지 않습니다. 키는 환경변수 이름(`ai.api_key_env`)만 설정에 씁니다.
+```powershell
+python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각> --dry-run   # 호출 수·추정 비용·보내는 내용만
+python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각>             # ai.enabled + send_external 필요
+```
+지금은 네트워크 없는 `provider: mock`과 가짜 HTTP로만 시험했습니다. Gemini 실제 호출은 비용 승인 전이라 해 보지 않았고, AI 의견이 맞는지도 측정 전입니다.
+
+Android(Phase 6): adb로 연결된 기기·에뮬레이터에 **지금 떠 있는 화면**의 스크린샷과 UI 계층(uiautomator)을 받아 웹과 같은 형식으로 바꾸고, 기존 검사(기획서 문구·깨진 문자·터치 영역·시각 회귀 등)를 그대로 돌립니다. 화면을 누르거나 입력하지 않습니다 — 화면 이동은 사람이 하거나 기존 Appium 시나리오로.
+```powershell
+python -m autouiqa collect-android projects\myapp\config.yaml --screen home --out runs
+python -m autouiqa collect-android projects\myapp\config.yaml --screen detail --run runs\<시각>   # 같은 실행에 추가
+python -m autouiqa check projects\myapp\config.yaml runs\<시각>
+```
+좌표는 dp(기기 픽셀 ÷ 밀도)로 저장. 웹 전용 값(계산 스타일·이미지 원본 크기·axe)은 없어 해당 검사는 "해당 없음". 에뮬레이터(Android 16) 설정 화면 1개로만 확인했고 실기기·실제 앱은 아직입니다.
+
+## 벤치마크 (일부러 넣은 결함 기준)
+`scripts/bench.py`가 자체 앱 3개(먹은만큼·오늘뭐입지·얼마까지, 화면 7개)를 띄워 정상 수집 → 기준 화면 승인 → 결함 12종을 **런타임에 주입**(앱 레포는 수정 안 함)해 다시 수집·검사합니다. 결함 위치에 표시를 달아, 기대한 검사가 **그 위치를** 지목해야 검출로 셉니다. 정상 화면에 이미 있던 결과는 빼고 셉니다.
+
+2026-12-10, 390px 모바일 에뮬레이션(Chromium·WebKit — 실제 Safari·실기기 아님): 12종 모두 적용된 곳에서 검출(14/14, 기획서 문구 6/6), 주입한 곳 밖의 새 결과 0건.
+이 숫자는 **검사가 노리는 결함을 그 모양대로 넣었을 때** 잡히는지일 뿐이라, 실제 서비스 결함 탐지율이 아닙니다. 더 미묘한 경우(예: 색 차이 11 수준의 시각 변화는 앞선 측정에서 놓침)는 이 표에 없습니다. 상세: docs/changes/2026-12-10_benchmark.md
+
 결과: `report.html`(결함 묶음·증빙 이미지·검사 범위표), `defects.json`, `checks.json`. 증빙 이미지는 원본 스크린샷을 수정하지 않고 별도 파일로 만듭니다.
 
 ## 계획
-Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱.
+Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱. 전부 1차 구현됨.
+남은 것: Figma 실제 파일 연결(토큰 필요), AI 실제 호출·의견 정확도 측정(비용 승인 필요), Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).

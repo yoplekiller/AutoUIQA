@@ -235,6 +235,10 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
                                         if kv[0] in COUNT_ORDER else 99))
     warn = "" if report.config_matches_run else \
         '<div class="notice">⚠ 수집할 때와 검사할 때 설정 파일이 다릅니다. 결과 해석에 주의하세요.</div>'
+    ai = report.ai_usage
+    ai_note = (f'<div class="notice">AI 참고 의견이 붙어 있습니다({e(ai["provider"])}, 호출 {ai["calls"]}회, '
+               f'비용 {e(str(ai["cost_krw"]) + "원" if ai["cost_krw"] is not None else ai["cost_note"])}). '
+               'AI는 판정을 바꾸지 않았습니다 — 근거의 AI_SUGGESTED 항목은 참고용.</div>') if ai else ""
     pairs = sorted({(a.split("/")[0], b.split("/")[0]) for a, b in manifest.shared.items()})
     shared_note = (f'<p class="meta">같은 페이지(주소·준비 단계 같음)는 한 번만 열고 공유: '
                    + ", ".join(f"{e(x)} → {e(y)}" for x, y in pairs)
@@ -258,7 +262,7 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
 <div class="filter"><label><input type="checkbox" value="FAIL" checked> 결함</label>
 <label><input type="checkbox" value="SOURCE_CONFLICT" checked> 근거 충돌</label>
 <label><input type="checkbox" value="REVIEW_REQUIRED" checked> 확인 필요</label></div>
-{cards}
+{ai_note}{cards}
 <h2>검사 범위</h2>
 <details open><summary>검사 × 화면/브라우저/크기 판정표</summary>{_coverage_table(report, manifest.shared)}{shared_note}</details>
 {_trace_table(report)}

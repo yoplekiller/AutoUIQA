@@ -150,16 +150,24 @@ class Safety(_Strict):
 
 class AIConfig(_Strict):
     enabled: bool = False
-    provider: Literal["none", "gemini"] = "none"
+    provider: Literal["none", "mock", "gemini"] = "none"  # mock = 네트워크 없는 시험용
     model: str | None = None
     send_external: bool = False  # 외부 AI로 화면·기획서를 보내는 것 자체를 별도로 허용해야 함
+    api_key_env: str = Field(default="GEMINI_API_KEY", pattern=r"^[A-Z_][A-Z0-9_]*$")  # 키 값이 아니라 환경변수 이름
+    max_calls: int = Field(default=20, ge=1, le=500)  # 한 번 실행에서 부를 최대 횟수(비용 상한)
+    est_cost_per_call_krw: float = Field(default=9.0, ge=0)  # 사전 추정용 — DefectLens 실측(Gemini Flash 이미지 1회 $0.0063) 기준
+    price_input_usd_per_mtok: float | None = None  # 실제 사용량으로 비용 계산(미설정이면 토큰 수만 기록)
+    price_output_usd_per_mtok: float | None = None
+    krw_per_usd: float = 1400.0
 
     @model_validator(mode="after")
     def _check(self):
         if self.enabled and self.provider == "none":
             raise ValueError("ai.enabled=true 인데 provider가 none 입니다")
-        if self.enabled and not self.send_external:
+        if self.enabled and self.provider != "mock" and not self.send_external:
             raise ValueError("ai.enabled=true 이려면 send_external=true 로 외부 전송을 명시적으로 허용해야 합니다")
+        if self.enabled and self.provider == "gemini" and not self.model:
+            raise ValueError("provider=gemini 이면 model을 지정해야 합니다(가격·결과가 모델마다 다름)")
         return self
 
 

@@ -53,6 +53,7 @@ class Element(BaseModel):
     text_rects: list[BBox] = Field(default_factory=list)  # 자기 글자가 그려진 줄 영역(Phase 3-2)
     fixed: bool = False  # 자신·조상이 fixed/sticky
     inline_in_text: bool = False  # 문장 속 링크·버튼(터치 영역 예외)
+    clipped: bool = False  # 네이티브: 화면 위·아래 끝에 걸려 일부만 보이는 요소(스크롤로 잘림) — 크기 검사 제외
 
 
 class AxeNode(BaseModel):
@@ -202,3 +203,4 @@ class CheckReport(BaseModel):
     counts: dict[str, int]
     results: list[CheckResult]
     traceability: list[dict] = Field(default_factory=list)  # AutoTC 요구사항별 화면 문구 검증 결과(연동 시)
+    ai_usage: dict | None = None  # AI 보조를 돌렸으면 호출 수·토큰·비용(Phase 4)

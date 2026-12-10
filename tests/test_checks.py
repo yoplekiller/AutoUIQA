@@ -314,3 +314,27 @@ def test_visually_hidden_skip_link_is_not_truncation():
     sr = _el(0, "콘텐츠로 건너뛰기", w=1, h=1, sw=12, cw=1, styles={"overflowX": "hidden", "position": "absolute"})
     rs = check_capture(_cap([sr]), _cfg(), "c")
     assert _status(rs, "TEXT-TRUNCATION") == ["PASS"]
+
+
+def test_quote_inside_longer_word_is_not_split_match(tmp_path):
+    # 에뮬레이터 설정 화면에서 발견: 기획서 "Notification"이 화면 "Notifications" 안에 들어 있어 PASS로 처리됨
+    spec = '## 3. 참여자 입력\n- "Notification"\n'
+    rs = _by(check_capture(_cap([_el(0, "Notifications"), _el(1, "Notification history")]), _cfg(tmp_path, spec), "c"),
+             "SPEC-TEXT")
+    assert [r.status for r in rs] != ["PASS"] and "여러 요소" not in rs[0].message
+
+
+def test_quote_split_across_whole_sibling_elements_still_passes(tmp_path):
+    spec = '## 3. 참여자 입력\n- "오늘 누가 같이 먹었나요?"\n'
+    rs = _by(check_capture(_cap([_el(0, "오늘 누가"), _el(1, "같이 먹었나요?")]), _cfg(tmp_path, spec), "c"), "SPEC-TEXT")
+    assert [r.status for r in rs] == ["PASS"]
+
+
+def test_quote_that_is_leading_part_of_sentence_passes_at_word_boundary(tmp_path):
+    # 실사이트 회귀(컬리): 기획서가 긴 문장의 앞부분만 인용 — 단어 경계에서 끝나면 일치
+    spec = '## 3. 참여자 입력\n- "③ 회사는 업무를 위탁하고 있으며,"\n- "참여자 이름"\n'
+    rs = _by(check_capture(_cap([_el(0, "③ 회사는 업무를 위탁하고 있으며, 위탁 내용은 아래와 같습니다."),
+                                 _el(1, "참여자 이름을 적어 주세요")]), _cfg(tmp_path, spec), "c"), "SPEC-TEXT")
+    st = {r.expected: r.status for r in rs}
+    assert st["③ 회사는 업무를 위탁하고 있으며,"] == "PASS"
+    assert st["참여자 이름"] != "PASS"  # '이름을'의 일부 — 단어 중간에서 끊김
