@@ -198,6 +198,7 @@ class ProjectConfig(_Strict):
     safety: Safety = Field(default_factory=Safety)
     ai: AIConfig = Field(default_factory=AIConfig)
     sources: Sources = Field(default_factory=Sources)
+    android_package: str | None = None  # collect-android: 이 앱이 아닌 화면(잠금화면·다른 앱)이 찍히면 BLOCKED
 
     @field_validator("base_url")
     @classmethod
