@@ -43,6 +43,7 @@ class DesignFrame(BaseModel):
     width: float
     height: float
     nodes: list[DesignNode]
+    image: str | None = None  # 프레임을 1배율로 그린 PNG(스냅샷 파일 기준 상대 경로) — AI 보조에 시안·실제를 나란히 보낼 때만 씀
 
 
 class DesignSnapshot(BaseModel):

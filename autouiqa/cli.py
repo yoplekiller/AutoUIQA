@@ -235,7 +235,7 @@ def _cmd_ai_review(args) -> int:
         print("[중단] checks.json 없음 — 먼저 check(또는 run)")
         return 2
     report = CheckReport.model_validate_json((run_dir / "checks.json").read_text(encoding="utf-8"))
-    p = plan(config, report)
+    p = plan(config, report, args.check)
     print(f"AI 보조 계획: 확인 필요 묶음 {p['targets']}개 중 {p['calls']}개 호출" +
           (f" (상한으로 {p['skipped_by_limit']}개 제외)" if p['skipped_by_limit'] else "") +
           f", 제공자 {p['provider']}/{p['model'] or '-'}, 추정 비용 약 {p['est_cost_krw']}원")
@@ -244,12 +244,14 @@ def _cmd_ai_review(args) -> int:
         print("  --dry-run: 호출하지 않았습니다.")
         return 0
     try:
-        usage = run_ai_review(config, run_dir)
+        usage = run_ai_review(config, run_dir, checks=args.check)
     except AIError as e:
         print(f"[중단] {e}")
         return 1
     build_report(run_dir)
     cost = f"{usage['cost_krw']}원" if usage["cost_krw"] is not None else usage["cost_note"]
+    if usage.get("with_design"):
+        print(f"  그중 {usage['with_design']}회는 Figma 시안 | 실제 화면을 나란히 보냄")
     print(f"AI 보조 완료: 호출 {usage['calls']}회(오류 {usage['errors']}), 토큰 입력 {usage['input_tokens']}·출력 {usage['output_tokens']}, 비용 {cost}")
     print(f"  의견 분포: {usage['verdicts']} — 판정은 바꾸지 않았고 리포트 근거에 'AI 참고 의견'으로만 붙음")
     return 0
@@ -341,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ai.add_argument("config")
     p_ai.add_argument("run_dir")
     p_ai.add_argument("--dry-run", action="store_true", help="호출하지 않고 호출 수·추정 비용·보내는 내용만 표시")
+    p_ai.add_argument("--check", action="append", help="이 검사 결과만(여러 번 가능, 예: --check VISUAL-DIFF)")
     p_ai.set_defaults(func=_cmd_ai_review)
     p_and = sub.add_parser("collect-android", help="연결된 Android 기기·에뮬레이터의 지금 화면을 수집(누르지 않음)")
     p_and.add_argument("config")
