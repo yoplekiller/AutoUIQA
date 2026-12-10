@@ -206,6 +206,23 @@ def _cmd_export(args) -> int:
     return 0
 
 
+def _cmd_login(args) -> int:
+    from autouiqa.collect.login import LoginError, save_login
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    try:
+        info = save_login(config, url=args.url, browser=args.browser, overwrite=args.overwrite)
+    except LoginError as e:
+        print(f"[중단] {e}")
+        return 1
+    print(f"로그인 세션 저장: {info['path']} (쿠키 {info['cookies']}개, 도메인 {', '.join(info['domains']) or '-'})")
+    if info["earliest_expiry"]:
+        print(f"  가장 먼저 만료되는 쿠키: {info['earliest_expiry']} — 지나면 다시 login")
+    print("  이 파일은 비밀번호와 같습니다. 공유·커밋하지 마세요.")
+    return 0
+
+
 def _cmd_run(args) -> int:
     from autouiqa.checks.engine import dump_summary, run_checks
     from autouiqa.collect.browser import collect
@@ -262,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     p_apr.add_argument("--screen", action="append")
     p_apr.add_argument("--overwrite", action="store_true", help="기존 기준을 교체(기존 것은 _history로 이동)")
     p_apr.set_defaults(func=_cmd_approve)
+    p_log = sub.add_parser("login", help="브라우저 창에서 직접 로그인 → 세션을 auth.storage_state 파일로 저장")
+    p_log.add_argument("config")
+    p_log.add_argument("--url", help="로그인 페이지(base_url 기준 경로 또는 전체 주소). 생략하면 base_url")
+    p_log.add_argument("--browser", default="chromium", choices=["chromium", "firefox", "webkit"])
+    p_log.add_argument("--overwrite", action="store_true")
+    p_log.set_defaults(func=_cmd_login)
     p_exp = sub.add_parser("export", help="결함을 DefectLens 형식 폴더·Jira 초안(Markdown/CSV)으로 내보내기(외부 호출 없음)")
     p_exp.add_argument("run_dir")
     p_exp.add_argument("--defectlens", help="DefectLens 형식 폴더를 만들 곳")

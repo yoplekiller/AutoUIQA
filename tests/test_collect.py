@@ -433,3 +433,51 @@ def test_axe_finds_injected_violations_without_network(site_url, tmp_path, brows
     fails = {r.message.split("]")[0].strip("[") for r in run_checks(cfg, run).results
              if r.check_id == "A11Y-AXE" and r.status == "FAIL"}
     assert fails == {"button-name", "label", "link-name", "color-contrast"}, fails
+
+
+# ── 로그인 세션 저장 ──
+def test_login_saves_storage_state_and_collect_uses_it(site_url, tmp_path):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    from autouiqa.collect.browser import collect
+    from autouiqa.collect.login import LoginError, save_login
+    state = tmp_path / "storage_state.json"  # tmp_path는 git 저장소 밖 → 무시 확인은 건너뜀
+    cfg = ProjectConfig.model_validate({
+        "name": "l", "base_url": site_url, "auth": {"storage_state": str(state)},
+        "viewports": [{"name": "d", "width": 1280, "height": 800}],
+        "screens": [{"id": "home", "name": "홈", "url": "/index.html"}]})
+    info = save_login(cfg, url="/login.html", headless=True, wait=lambda: None)
+    assert info["cookies"] == 1 and info["earliest_expiry"]
+    assert "session_id" in state.read_text(encoding="utf-8")
+    with pytest.raises(LoginError, match="이미"):
+        save_login(cfg, url="/login.html", headless=True, wait=lambda: None)
+    run, _ = collect(cfg, tmp_path / "runs", run_id="l")  # 저장한 세션으로 수집
+    assert json.loads((run / "home" / "chromium_d.json").read_text(encoding="utf-8"))["status"] == "OK"
+
+
+def test_login_refuses_path_not_gitignored(tmp_path):
+    import subprocess
+    from autouiqa.collect.login import LoginError, save_login
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    cfg = ProjectConfig.model_validate({
+        "name": "l", "base_url": "http://127.0.0.1:1", "auth": {"storage_state": str(tmp_path / "session.json")},
+        "viewports": [{"name": "d", "width": 1280, "height": 800}],
+        "screens": [{"id": "home", "name": "홈", "url": "/"}]})
+    with pytest.raises(LoginError, match="git 무시 대상이 아닙니다"):
+        save_login(cfg, headless=True, wait=lambda: None)
+    assert not (tmp_path / "session.json").exists()
+
+
+def test_redirect_to_login_page_is_blocked_as_session_expired(site_url, tmp_path):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    from autouiqa.collect.browser import collect
+    cfg = ProjectConfig.model_validate({
+        "name": "e", "base_url": site_url, "auth": {"login_url_contains": "login-page"},
+        "viewports": [{"name": "d", "width": 1280, "height": 800}],
+        "screens": [{"id": "me", "name": "내 정보", "url": "/needs-login.html"},
+                    {"id": "login", "name": "로그인 화면", "url": "/login-page.html"}]})
+    run, _ = collect(cfg, tmp_path / "runs", run_id="e")
+    me = json.loads((run / "me" / "chromium_d.json").read_text(encoding="utf-8"))
+    assert me["status"] == "BLOCKED" and "세션 만료" in me["reason"]
+    assert json.loads((run / "login" / "chromium_d.json").read_text(encoding="utf-8"))["status"] == "OK"

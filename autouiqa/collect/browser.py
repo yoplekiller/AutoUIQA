@@ -119,6 +119,14 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
                                            page_errors=page_errors, network=network,
                                            started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
 
+        marker = config.auth.login_url_contains if config.auth else None
+        if marker and marker in page.url and marker not in url:  # 로그인 화면 자체를 수집하는 건 제외
+            return Capture(**_base_capture(config, screen, browser_name, vp, status="BLOCKED",
+                                           reason=f"로그인 화면으로 이동됨({mask_sensitive(page.url)}) — 세션 만료 가능, login 다시 실행",
+                                           browser_version=browser_obj.version, console=console,
+                                           page_errors=page_errors, network=network,
+                                           started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
+
         step_logs = []
         if screen.steps:
             try:

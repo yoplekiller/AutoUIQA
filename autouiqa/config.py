@@ -131,6 +131,7 @@ class Auth(_Strict):
     storage_state: Path | None = None
     username_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
     password_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+    login_url_contains: str | None = None  # 열린 주소에 이 글자가 있으면 로그인 화면으로 튕긴 것(세션 만료) → BLOCKED
 
 
 DEFAULT_BLOCKED_ACTION_WORDS = [

@@ -39,6 +39,8 @@ screens:
       - {action: click, role: button, name: 추가}
 ```
 
+로그인이 필요한 화면: 설정에 `auth: {storage_state: auth/storage_state.json}`을 적고 `python -m autouiqa login <설정> --url /login`을 실행하면 브라우저 창이 열립니다. **사람이 직접 로그인**한 뒤 터미널에서 Enter를 누르면 세션이 저장되고, 이후 수집은 그 세션으로 합니다(도구는 아이디·비밀번호를 받지 않음). 파일이 git 무시 대상이 아니면 저장을 거부합니다. `auth.login_url_contains: login`처럼 적어 두면 세션이 만료돼 로그인 화면으로 튕긴 화면은 검사하지 않고 BLOCKED로 표시합니다.
+
 디자인 비교(Phase 2): `figma-snapshot`(환경변수 FIGMA_TOKEN)으로 Figma 프레임을 JSON으로 고정한 뒤, 화면 설정에 `figma: {file_key, node_id}`와 `sources.design_snapshot`을 지정합니다.
 레이어 이름을 `#testid값`으로 지으면 화면 요소와 확실하게 짝지어집니다. 글자만 비슷하게 짝지어진 경우는 결함으로 단정하지 않고 "확인 필요"로 둡니다.
 기획서와 디자인 문구가 서로 다르면 "근거 충돌(SOURCE_CONFLICT)"로 따로 표시합니다.
