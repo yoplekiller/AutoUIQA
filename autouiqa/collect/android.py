@@ -94,6 +94,27 @@ def parse_hierarchy(xml_text: str, density: float, screen_h_px: int | None = Non
     return out
 
 
+def overlay_reason(xml_text: str, width_px: int, height_px: int) -> str | None:
+    """uiautomator는 맨 위 창만 준다. 그 창이 화면 대부분을 덮지 않으면 팝업·대화상자가 떠 있는 것 →
+    아래 화면 요소를 못 읽으므로 수집을 막음(문구가 '없음'으로 잘못 나오지 않게). 누르지 않음 — 사람이 닫고 다시 수집."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    top = root.find("node")
+    m = _BOUNDS.match(top.get("bounds", "")) if top is not None else None
+    if not m:
+        return None
+    x0, y0, x1, y1 = (int(v) for v in m.groups())
+    if (x1 - x0) >= width_px * 0.95 and (y1 - y0) >= height_px * 0.8:
+        return None
+    labels = [n.get("text") or n.get("content-desc") for n in root.iter("node")
+              if n.get("clickable") == "true" and (n.get("text") or n.get("content-desc"))]
+    btn = ", ".join(f"'{mask_sensitive(t)[:20]}'" for t in labels[:3]) or "없음"
+    return (f"화면 위에 팝업·대화상자가 떠 있어 아래 화면을 읽을 수 없음(맨 위 창 {x1 - x0}×{y1 - y0}px, 버튼 {btn}) "
+            "— 도구는 누르지 않으니 사람이 닫고 다시 수집")
+
+
 def _adb(adb: str, serial: str | None, *args, binary: bool = False, timeout: int = 30):
     cmd = [adb] + (["-s", serial] if serial else []) + list(args)
     r = subprocess.run(cmd, capture_output=True, timeout=timeout)
@@ -123,7 +144,8 @@ def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, s
     xml_text = _adb(adb, serial, "exec-out", "cat", "/sdcard/autouiqa_dump.xml")
     _adb(adb, serial, "shell", "rm", "-f", "/sdcard/autouiqa_dump.xml")
     pkg = re.search(r'package="([^"]+)"', xml_text)
-    elements = parse_hierarchy(xml_text, info["density"], screen_h_px=info["height_px"])
+    blocked = overlay_reason(xml_text, info["width_px"], info["height_px"])
+    elements = [] if blocked else parse_hierarchy(xml_text, info["density"], screen_h_px=info["height_px"])
 
     shot_rel = Path(screen_id) / "android_device.png"
     (out_dir / shot_rel).parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +158,7 @@ def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, s
         "browser_version": f"Android {info['android']} · {info['model']}",
         "platform": f"Android {info['android']}", "emulated": info["emulator"],
         "viewport": {"name": "device", "width": vw, "height": vh, "device_scale_factor": d, "is_mobile": True},
-        "status": "OK", "screenshot": shot_rel.as_posix(), "screenshot_sha256": hashlib.sha256(png).hexdigest(),
+        "status": "BLOCKED" if blocked else "OK", "reason": blocked, "screenshot": shot_rel.as_posix(), "screenshot_sha256": hashlib.sha256(png).hexdigest(),
         "title": mask_sensitive(screen_name), "lang": None,
         "document": {"scroll_width": vw, "scroll_height": vh, "client_width": vw, "inner_width": vw,
                      "inner_height": vh, "device_pixel_ratio": d},
@@ -185,7 +207,7 @@ def collect_android(config, screen_id: str, out_root: Path, run_dir: Path | None
     cap = capture_android(adb, screen.id, screen.name, run_dir, serial=serial, state=screen.state)
     (run_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
     manifest.captures.append(rel)
-    manifest.counts["OK"] = manifest.counts.get("OK", 0) + 1
+    manifest.counts[cap.status] = manifest.counts.get(cap.status, 0) + 1
     manifest.page_loads = None
     (run_dir / "run.json").write_text(manifest.model_dump_json(indent=1), encoding="utf-8")
     return run_dir, cap

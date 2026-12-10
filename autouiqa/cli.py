@@ -270,6 +270,8 @@ def _cmd_collect_android(args) -> int:
         print(f"[중단] {e}")
         return 1
     kind = "에뮬레이터" if cap.emulated else "실기기"
+    if cap.status != "OK":
+        print(f"[{cap.status}] {cap.reason}")
     print(f"Android 수집: {run_dir}  화면 {cap.screen_id} · {cap.browser_version} ({kind}) · "
           f"{cap.viewport.width}×{cap.viewport.height}dp · 요소 {len(cap.elements)}개 · 앱 {cap.url}")
     print("  화면을 누르지 않고 지금 상태만 찍었습니다. 다른 화면은 기기에서 띄운 뒤 --run으로 같은 실행에 추가,")
