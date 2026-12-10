@@ -55,7 +55,8 @@ def _partial_logs(err: StepError, screen: Screen):
 
 
 def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: Screen, vp: Viewport,
-                 out_dir: Path) -> Capture:
+                 out_dir: Path, pre_capture_js: list[str] | None = None) -> Capture:
+    """pre_capture_js: 벤치마크 전용 — 결함 주입 스크립트를 수집 직전에 실행(설정 파일로는 못 씀)."""
     started, t0 = _now(), time.perf_counter()
     if screen.scenario:
         return Capture(**_base_capture(config, screen, browser_name, vp, status="SKIPPED",
@@ -138,6 +139,10 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
                                                browser_version=browser_obj.version, steps=_partial_logs(e, screen),
                                                console=console, page_errors=page_errors, network=network,
                                                started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
+        for js in pre_capture_js or []:
+            page.evaluate(js)
+        if pre_capture_js:
+            page.wait_for_timeout(SETTLE_MS)
         dom = page.evaluate(DOM_EXTRACT_JS)
         shot_rel = Path(screen.id) / f"{browser_name}_{vp.name}.png"
         shot_abs = out_dir / shot_rel
@@ -172,7 +177,9 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
 
 def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = None,
             browsers: list[str] | None = None, viewports: list[str] | None = None,
-            screens: list[str] | None = None, run_id: str | None = None) -> tuple[Path, RunManifest]:
+            screens: list[str] | None = None, run_id: str | None = None,
+            pre_capture_js: dict[str, list[str]] | None = None) -> tuple[Path, RunManifest]:
+    """pre_capture_js: 화면 id → 수집 직전 실행할 스크립트(벤치마크 결함 주입 전용, CLI·설정에 노출 안 함)."""
     from playwright.sync_api import sync_playwright
 
     run_id = run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -205,7 +212,8 @@ def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = No
                                 "shared_from": first_rel})
                             shared[rel.as_posix()] = first_rel
                         else:
-                            cap = capture_page(browser_obj, bname, config, screen, vp_by_name[vname], out_dir)
+                            cap = capture_page(browser_obj, bname, config, screen, vp_by_name[vname], out_dir,
+                                               (pre_capture_js or {}).get(screen.id))
                             seen[key] = (rel.as_posix(), cap)
                         (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
                         (out_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
