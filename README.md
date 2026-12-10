@@ -11,6 +11,8 @@
 python -m pip install -r requirements.txt
 python -m autouiqa init projects\myapp          # 예시 설정 만들기
 python -m autouiqa validate projects\myapp\config.yaml
+python -m playwright install chromium            # 처음 한 번
+python -m autouiqa collect projects\myapp\config.yaml   # runs\<시각>\ 에 스크린샷 + 요소 JSON
 python -m pytest -q
 ```
 설정 검증: 모르는 키 거부, 허용 도메인 밖 URL 거부, 화면 id·viewport·마스크 참조 확인, 인증은 환경변수 이름만,
