@@ -182,6 +182,30 @@ def _cmd_approve(args) -> int:
     return 0
 
 
+def _cmd_export(args) -> int:
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "defects.json").exists():
+        print("[중단] defects.json 없음 — 먼저 report(또는 run)를 실행하세요")
+        return 2
+    if not args.defectlens and not args.jira:
+        print("[중단] --defectlens 또는 --jira 중 하나 이상 지정")
+        return 2
+    statuses = {"FAIL", "SOURCE_CONFLICT"} | ({"REVIEW_REQUIRED"} if args.include_review else set())
+    if args.defectlens:
+        from autouiqa.export.defectlens import export_defectlens
+        dirs = export_defectlens(run_dir, Path(args.defectlens), statuses)
+        print(f"DefectLens 형식: {len(dirs)}개 폴더 → {args.defectlens}")
+    if args.jira:
+        from autouiqa.export.jira import export_jira
+        try:
+            md, csv_path, n = export_jira(run_dir, Path(args.jira), statuses)
+        except FileExistsError as e:
+            print(f"[중단] {e}")
+            return 1
+        print(f"Jira 초안 {n}건: {md}, {csv_path} (Jira에는 보내지 않음)")
+    return 0
+
+
 def _cmd_run(args) -> int:
     from autouiqa.checks.engine import dump_summary, run_checks
     from autouiqa.collect.browser import collect
@@ -238,6 +262,12 @@ def main(argv: list[str] | None = None) -> int:
     p_apr.add_argument("--screen", action="append")
     p_apr.add_argument("--overwrite", action="store_true", help="기존 기준을 교체(기존 것은 _history로 이동)")
     p_apr.set_defaults(func=_cmd_approve)
+    p_exp = sub.add_parser("export", help="결함을 DefectLens 형식 폴더·Jira 초안(Markdown/CSV)으로 내보내기(외부 호출 없음)")
+    p_exp.add_argument("run_dir")
+    p_exp.add_argument("--defectlens", help="DefectLens 형식 폴더를 만들 곳")
+    p_exp.add_argument("--jira", help="Jira 초안 Markdown·CSV를 만들 곳")
+    p_exp.add_argument("--include-review", action="store_true", help="확인 필요도 포함(기본은 결함·근거 충돌만)")
+    p_exp.set_defaults(func=_cmd_export)
     p_fig = sub.add_parser("figma-snapshot", help="Figma REST로 디자인 스냅샷 저장(FIGMA_TOKEN 필요)")
     p_fig.add_argument("config")
     p_fig.add_argument("--out", required=True)

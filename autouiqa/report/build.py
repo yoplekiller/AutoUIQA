@@ -50,6 +50,8 @@ class Defect(BaseModel):
     evidence: list[Evidence]
     occurrences: list[Occurrence]
     repro: list[str]
+    requirement_ids: list[str] = []  # AutoTC 연동(Phase 5)
+    tc_ids: list[str] = []
 
 
 def build_defects(run_dir: Path, report: CheckReport) -> list[Defect]:
@@ -94,7 +96,9 @@ def build_defects(run_dir: Path, report: CheckReport) -> list[Defect]:
             confidence=w.confidence, screen_id=w.screen_id, screen_name=cap0.screen_name, title=w.message,
             rule=w.rule, expected=w.expected, selector=w.selector,
             evidence=[e for e in w.evidence if e.type != "RULE" or not e.ref.endswith(".png")],
-            occurrences=occ, repro=repro))
+            occurrences=occ, repro=repro,
+            requirement_ids=sorted({x for r in rs for x in r.requirement_ids}),
+            tc_ids=sorted({x for r in rs for x in r.tc_ids})))
     return defects
 
 
@@ -154,6 +158,8 @@ def _card(d: Defect) -> str:
         rows.append(("실제", "<br>".join(e(a) for a in actuals[:5])))
     if d.selector:
         rows.append(("요소", f"<code>{e(d.selector)}</code>"))
+    if d.requirement_ids:
+        rows.append(("요구사항·TC", e(", ".join(d.requirement_ids)) + (f" · TC {e(', '.join(d.tc_ids))}" if d.tc_ids else "")))
     kv = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in rows)
     quotes = "".join(f'<div class="quote"><b>{e(ev.type)}</b> {e(ev.ref)}<br>{e(ev.quote)}</div>'
                      for ev in d.evidence if ev.type != "RULE")
@@ -201,6 +207,25 @@ def _coverage_table(report: CheckReport, shared: dict[str, str] | None = None) -
     return f'<table class="grid"><tr><th>검사</th>{head}</tr>{"".join(body)}</table>'
 
 
+def _trace_table(report: CheckReport) -> str:
+    """AutoTC 요구사항별 화면 문구 검증 결과 — 연결 안 된 요구사항은 '화면 문구로 검증 안 함'으로만 표시."""
+    if not report.traceability:
+        return ""
+    rows = []
+    for t in report.traceability:
+        if t["quotes"]:
+            res = "<br>".join(f"“{e(q['quote'][:60])}” — " + ", ".join(
+                f"{e(STATUS_KO.get(k, k))} {v}" for k, v in sorted(q["counts"].items())) for q in t["quotes"])
+        else:
+            res = '<span class="meta">화면 문구로 검증 안 함(이 실행에서 연결된 문구 없음)</span>'
+        rows.append(f"<tr><td><code>{e(t['requirement_id'])}</code></td><td>{e(t['text'])}</td>"
+                    f"<td>{e(', '.join(t['tc_ids']))}</td><td>{res}</td></tr>")
+    linked = sum(1 for t in report.traceability if t["quotes"])
+    return (f'<details><summary>AutoTC 요구사항 추적 — {len(report.traceability)}개 중 {linked}개가 화면 문구와 연결</summary>'
+            '<table class="cov"><tr><th>요구사항</th><th>원문</th><th>TC</th><th>화면 문구 검사(개별 결과 수)</th></tr>'
+            + "".join(rows) + "</table></details>")
+
+
 def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect]) -> str:
     n_fail = sum(1 for d in defects if d.status == "FAIL")
     n_rev = sum(1 for d in defects if d.status == "REVIEW_REQUIRED")
@@ -236,6 +261,7 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
 {cards}
 <h2>검사 범위</h2>
 <details open><summary>검사 × 화면/브라우저/크기 판정표</summary>{_coverage_table(report, manifest.shared)}{shared_note}</details>
+{_trace_table(report)}
 </main><script>{JS}</script></body></html>"""
 
 

@@ -166,6 +166,7 @@ class Sources(_Strict):
     spec_files: list[Path] = Field(default_factory=list)
     design_snapshot: Path | None = None  # Figma를 고정한 JSON(Phase 2)
     baseline_dir: Path | None = None  # 승인된 기준 화면(Phase 3)
+    autotc_results: list[Path] = Field(default_factory=list)  # AutoTC 결과 JSON — 요구사항·TC 번호 연결(Phase 5)
 
 
 class Checks(_Strict):
@@ -256,6 +257,7 @@ def load_config(path: str | Path) -> ProjectConfig:
     base = path.parent
     src = config.sources
     src.spec_files = [p if p.is_absolute() else base / p for p in src.spec_files]
+    src.autotc_results = [p if p.is_absolute() else base / p for p in src.autotc_results]
     for attr in ("design_snapshot", "baseline_dir"):
         p = getattr(src, attr)
         if p is not None and not p.is_absolute():

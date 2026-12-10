@@ -188,6 +188,8 @@ class CheckResult(BaseModel):
     message: str
     evidence: list[Evidence] = Field(default_factory=list)
     fingerprint: str  # 같은 결함을 브라우저·viewport 간에 묶는 키(check_id+화면+대상+기대값)
+    requirement_ids: list[str] = Field(default_factory=list)  # AutoTC 요구사항(기획서 ID/REQ-n) — Phase 5
+    tc_ids: list[str] = Field(default_factory=list)  # 그 요구사항을 참조하는 AutoTC TC
 
 
 class CheckReport(BaseModel):
@@ -199,3 +201,4 @@ class CheckReport(BaseModel):
     disabled_checks: list[str]
     counts: dict[str, int]
     results: list[CheckResult]
+    traceability: list[dict] = Field(default_factory=list)  # AutoTC 요구사항별 화면 문구 검증 결과(연동 시)

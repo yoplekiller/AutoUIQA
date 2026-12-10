@@ -59,6 +59,10 @@ def run_checks(config: ProjectConfig, run_dir: Path, config_path: Path | None = 
         # 시각 회귀는 스크린샷 파일이 필요해 run 폴더를 받음. 같은 페이지 공유 capture는 먼저 연 화면에서 1번
         if cap.status == "OK" and not cap.shared_from and not {"VISUAL", "VISUAL-DIFF"} & set(config.checks.disabled):
             results.extend(check_visual(cap, config, rel, run_dir))
+    trace = []
+    if config.sources.autotc_results:  # AutoTC 요구사항·TC 번호 연결(파일 연동)
+        from autouiqa.sources.autotc import annotate, load_requirements
+        results, trace = annotate(results, load_requirements(config.sources.autotc_results))
     cfg_hash = hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path and config_path.exists() else ""
     counts: dict[str, int] = {}
     for r in results:
@@ -66,7 +70,8 @@ def run_checks(config: ProjectConfig, run_dir: Path, config_path: Path | None = 
     report = CheckReport(run_id=manifest.run_id, config_sha256=cfg_hash,
                          config_matches_run=(cfg_hash == manifest.config_sha256),
                          tool_version=__version__, created_at=datetime.now().astimezone().isoformat(timespec="seconds"),
-                         disabled_checks=list(config.checks.disabled), counts=counts, results=results)
+                         disabled_checks=list(config.checks.disabled), counts=counts, results=results,
+                         traceability=trace)
     (run_dir / "checks.json").write_text(report.model_dump_json(indent=1), encoding="utf-8")
     return report
 

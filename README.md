@@ -3,7 +3,7 @@
 기획서·Figma 디자인·실제 화면을 비교해 텍스트·UI 결함을 **규칙 기반으로** 찾는 Python CLI를 목표로 합니다.
 단순 스크린샷 비교가 아니라, 결과마다 기획서·디자인·검증 규칙 근거를 남기는 것이 목적입니다.
 
-> **현재 상태 (2026-12-10): Phase 1(수집·규칙 검사·리포트) + Phase 2(디자인 비교) + Phase 3-1(시각 회귀) + 3-2(반응형: 글자 겹침·터치 영역) + 3-3(접근성: axe-core).** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 디자인 비교는 스냅샷 JSON 기준으로 구현했고, 실제 Figma 파일 연결은 아직 검증 전입니다.
+> **현재 상태 (2026-12-10): Phase 1(수집·규칙 검사·리포트) + Phase 2(디자인 비교) + Phase 3-1(시각 회귀) + 3-2(반응형: 글자 겹침·터치 영역) + 3-3(접근성: axe-core) + Phase 5(AutoTC·DefectLens·Jira 파일 연동).** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 디자인 비교는 스냅샷 JSON 기준으로 구현했고, 실제 Figma 파일 연결은 아직 검증 전입니다.
 > 탐지율·공수 절감 효과는 측정 전입니다. 설계: [docs/DESIGN.md](docs/DESIGN.md)
 
 ## 지금 되는 것
@@ -57,6 +57,14 @@ OS가 다르거나(글꼴 렌더링 차이) 화면 폭이 바뀌었으면 비교
 접근성(Phase 3-3): 레포에 함께 넣은 [axe-core](https://github.com/dequelabs/axe-core) 4.14.1(MPL-2.0, `autouiqa/vendor/axe-core/`)을 스크린샷·DOM 수집 뒤 페이지에서 실행합니다(네트워크로 받지 않음, 실행 전 파일 해시 확인). WCAG 2.0/2.1/2.2 A·AA 규칙만, 메시지는 한국어.
 axe가 확정한 위반은 FAIL(axe 심각도 따름), axe도 확정 못 한 항목은 "확인 필요". 자체 검사와 겹치는 규칙(image-alt)은 한 번만 세고, 프로젝트에서 끌 규칙은 `checks.axe_disabled_rules`에 적습니다. 끄려면 `checks.disabled: [A11Y]`.
 측정은 작습니다 — 결함을 넣은 고정 페이지에서 Chromium·WebKit 모두 넣은 위반 4개만 찾음. 자체 앱 3개와 컬리 개인정보처리방침에서는 명도 대비·확대 금지·이름 없는 링크 등 실제 WCAG 위반이 나왔습니다(도구 오탐은 아님, 디자인 의도일 수는 있음 — docs/changes/2026-12-10_phase3-3-a11y.md).
+
+연동(Phase 5, 파일로만 — 다른 도구를 호출하지 않음):
+- **AutoTC**: `sources.autotc_results`에 AutoTC 결과 JSON을 적으면, 기획서 문구 검사 결과에 요구사항(`SPEC-MGMK-01/REQ-2`)·TC 번호가 붙고 리포트에 "요구사항 추적" 표가 생깁니다. 문구가 요구사항 원문에 **따옴표로 인용**돼 있을 때만 연결합니다(평범한 단어로 쓰인 건 연결 안 함). 연결 안 된 요구사항은 "화면 문구로 검증 안 함"일 뿐 통과·실패로 세지 않습니다.
+- **DefectLens·Jira**: 결함을 DefectLens 보관 폴더 형식(original/edited/annotations.json/meta.json)과 Jira 티켓 초안(Markdown + 가져오기용 CSV)으로 내보냅니다. 기본은 결함·근거 충돌만, `--include-review`로 확인 필요까지.
+```powershell
+python -m autouiqa export runs\<시각> --defectlens out\defectlens --jira out\jira
+```
+DefectLens에는 아직 보관 폴더를 여는 기능이 없어 형식만 맞춘 상태입니다.
 
 결과: `report.html`(결함 묶음·증빙 이미지·검사 범위표), `defects.json`, `checks.json`. 증빙 이미지는 원본 스크린샷을 수정하지 않고 별도 파일로 만듭니다.
 
