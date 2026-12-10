@@ -1,0 +1,204 @@
+"""
+프로젝트 설정 모델 (Phase 1-1, 2026-12-10).
+
+설정은 YAML 한 파일(projects/<name>/config.yaml). 오타·잘못된 값은 실행 전에 막는다:
+- 모르는 키는 오류(extra="forbid") — "viewprots" 같은 오타가 조용히 무시되면 검증 범위가 몰래 줄어든다.
+- 인증 정보는 값이 아니라 **환경변수 이름**만 받는다(설정 파일이 커밋돼도 비밀값이 안 새게).
+- 허용 도메인 밖 URL은 거부한다(안전 정책 — 실제 서비스를 실수로 두드리지 않게).
+"""
+
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Browser = Literal["chromium", "firefox", "webkit"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Viewport(_Strict):
+    name: str
+    width: int = Field(gt=0, le=7680)
+    height: int = Field(gt=0, le=7680)
+    device_scale_factor: float = Field(default=1.0, gt=0, le=4)
+    is_mobile: bool = False  # Playwright 에뮬레이션일 뿐 실기기가 아님 — 리포트에 그렇게 표기한다
+
+
+# 요구사항의 기본 해상도 목록. 높이는 흔한 기기 비율 기준(설정으로 바꿀 수 있음).
+DEFAULT_VIEWPORTS = [
+    Viewport(name="320", width=320, height=568, is_mobile=True),
+    Viewport(name="360", width=360, height=800, is_mobile=True),
+    Viewport(name="375", width=375, height=667, is_mobile=True),
+    Viewport(name="390", width=390, height=844, is_mobile=True),
+    Viewport(name="412", width=412, height=915, is_mobile=True),
+    Viewport(name="768", width=768, height=1024),
+    Viewport(name="1024", width=1024, height=768),
+    Viewport(name="1280", width=1280, height=800),
+    Viewport(name="1920", width=1920, height=1080),
+]
+
+
+class FigmaRef(_Strict):
+    file_key: str
+    node_id: str
+    version: str | None = None
+
+
+class Screen(_Strict):
+    id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str
+    url: str  # base_url 기준 상대 경로("/budget") 또는 허용 도메인 안의 절대 URL
+    state: str | None = None  # 예: "empty", "error" — 기획서 문구가 어느 상태에서 보이는지 판정에 씀
+    viewports: list[str] | None = None  # None이면 프로젝트 전체 viewport
+    spec_refs: list[str] = Field(default_factory=list)  # 이 화면에서 검증할 기획서 절·문구 위치
+    figma: FigmaRef | None = None
+    scenario: Path | None = None  # 사용자 정의 Playwright 시나리오(Phase 1-2)
+
+
+class Tolerances(_Strict):
+    position_px: float = Field(default=2.0, ge=0)
+    size_px: float = Field(default=2.0, ge=0)
+    font_size_px: float = Field(default=0.5, ge=0)
+    color_delta_e: float = Field(default=2.0, ge=0)
+    image_ratio: float = Field(default=0.02, ge=0, le=1)  # 원본 대비 표시 비율 허용 차이
+
+
+class Mask(_Strict):
+    selector: str
+    reason: str
+    screens: list[str] | None = None  # None이면 모든 화면
+
+
+class Auth(_Strict):
+    """비밀값 자체는 받지 않는다 — 환경변수 이름 또는 Playwright storage_state 파일 경로만."""
+    storage_state: Path | None = None
+    username_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+    password_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+
+
+DEFAULT_BLOCKED_ACTION_WORDS = [
+    "결제", "주문", "구매", "삭제", "탈퇴", "로그아웃", "송금", "환불",
+    "pay", "checkout", "order", "delete", "remove", "logout", "sign out", "unsubscribe",
+]
+
+
+class Safety(_Strict):
+    allowed_domains: list[str] = Field(default_factory=list)  # 비우면 base_url 도메인만
+    blocked_action_words: list[str] = Field(default_factory=lambda: list(DEFAULT_BLOCKED_ACTION_WORDS))
+    read_only: bool = True
+    max_pages: int = Field(default=50, gt=0, le=1000)
+    max_depth: int = Field(default=2, ge=0, le=10)
+
+
+class AIConfig(_Strict):
+    enabled: bool = False
+    provider: Literal["none", "gemini"] = "none"
+    model: str | None = None
+    send_external: bool = False  # 외부 AI로 화면·기획서를 보내는 것 자체를 별도로 허용해야 함
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and self.provider == "none":
+            raise ValueError("ai.enabled=true 인데 provider가 none 입니다")
+        if self.enabled and not self.send_external:
+            raise ValueError("ai.enabled=true 이려면 send_external=true 로 외부 전송을 명시적으로 허용해야 합니다")
+        return self
+
+
+class Sources(_Strict):
+    spec_files: list[Path] = Field(default_factory=list)
+    design_snapshot: Path | None = None  # Figma를 고정한 JSON(Phase 2)
+    baseline_dir: Path | None = None  # 승인된 기준 화면(Phase 3)
+
+
+class ProjectConfig(_Strict):
+    name: str
+    base_url: str
+    browsers: list[Browser] = Field(default_factory=lambda: ["chromium"], min_length=1)
+    viewports: list[Viewport] = Field(default_factory=lambda: [v.model_copy() for v in DEFAULT_VIEWPORTS])
+    screens: list[Screen] = Field(min_length=1)
+    tolerances: Tolerances = Field(default_factory=Tolerances)
+    masks: list[Mask] = Field(default_factory=list)
+    dictionary: list[str] = Field(default_factory=list)  # 고유명사·의도된 표현(오탈자 아님)
+    auth: Auth | None = None
+    safety: Safety = Field(default_factory=Safety)
+    ai: AIConfig = Field(default_factory=AIConfig)
+    sources: Sources = Field(default_factory=Sources)
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url(cls, v: str) -> str:
+        p = urlparse(v)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            raise ValueError(f"base_url은 http(s) 절대 URL이어야 합니다: {v!r}")
+        return v.rstrip("/")
+
+    @model_validator(mode="after")
+    def _cross_checks(self):
+        host = urlparse(self.base_url).hostname
+        if not self.safety.allowed_domains:
+            self.safety.allowed_domains = [host]
+        if not _host_allowed(host, self.safety.allowed_domains):
+            raise ValueError(f"base_url 도메인 {host!r}이 safety.allowed_domains에 없습니다")
+
+        ids = [s.id for s in self.screens]
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            raise ValueError(f"screens.id 중복: {dup}")
+
+        vp_names = [v.name for v in self.viewports]
+        if len(set(vp_names)) != len(vp_names):
+            raise ValueError("viewports.name 중복")
+        for s in self.screens:
+            for name in s.viewports or []:
+                if name not in vp_names:
+                    raise ValueError(f"화면 {s.id!r}의 viewport {name!r}가 viewports에 없습니다")
+            url_host = urlparse(s.url).hostname
+            if url_host and not _host_allowed(url_host, self.safety.allowed_domains):
+                raise ValueError(f"화면 {s.id!r}의 URL 도메인 {url_host!r}이 허용 도메인 밖입니다")
+        for m in self.masks:
+            for sid in m.screens or []:
+                if sid not in ids:
+                    raise ValueError(f"mask {m.selector!r}가 없는 화면 {sid!r}를 가리킵니다")
+        return self
+
+    def screen_url(self, screen: Screen) -> str:
+        if urlparse(screen.url).scheme:
+            return screen.url
+        return self.base_url + "/" + screen.url.lstrip("/")
+
+
+def _host_allowed(host: str, allowed: list[str]) -> bool:
+    """정확히 같거나 허용 도메인의 하위 도메인이면 허용. "*.example.com" 표기도 받음."""
+    host = host.lower()
+    for d in allowed:
+        d = d.lower().removeprefix("*.")
+        if host == d or host.endswith("." + d):
+            return True
+    return False
+
+
+def load_config(path: str | Path) -> ProjectConfig:
+    path = Path(path)
+    with path.open(encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    config = ProjectConfig.model_validate(data)
+    # 상대 경로는 설정 파일 위치 기준으로 푼다(어디서 실행해도 같은 결과)
+    base = path.parent
+    src = config.sources
+    src.spec_files = [p if p.is_absolute() else base / p for p in src.spec_files]
+    for attr in ("design_snapshot", "baseline_dir"):
+        p = getattr(src, attr)
+        if p is not None and not p.is_absolute():
+            setattr(src, attr, base / p)
+    if config.auth and config.auth.storage_state and not config.auth.storage_state.is_absolute():
+        config.auth.storage_state = base / config.auth.storage_state
+    for s in config.screens:
+        if s.scenario and not s.scenario.is_absolute():
+            s.scenario = base / s.scenario
+    return config

@@ -1,0 +1,9 @@
+.env
+*.env.local
+runs/
+auth.json
+**/storage_state*.json
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
