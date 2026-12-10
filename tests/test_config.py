@@ -79,7 +79,10 @@ def test_ai_requires_provider_and_explicit_external_consent():
         _cfg(ai={"enabled": True})
     with pytest.raises(ValidationError, match="send_external"):
         _cfg(ai={"enabled": True, "provider": "gemini"})
-    assert _cfg(ai={"enabled": True, "provider": "gemini", "send_external": True}).ai.enabled
+    with pytest.raises(ValidationError, match="model"):
+        _cfg(ai={"enabled": True, "provider": "gemini", "send_external": True})
+    assert _cfg(ai={"enabled": True, "provider": "gemini", "send_external": True, "model": "gemini-x"}).ai.enabled
+    assert _cfg(ai={"enabled": True, "provider": "mock"}).ai.enabled  # 시험용은 외부 전송 없음
 
 
 def test_auth_accepts_env_var_names_not_secrets():

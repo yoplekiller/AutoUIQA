@@ -223,6 +223,58 @@ def _cmd_login(args) -> int:
     return 0
 
 
+def _cmd_ai_review(args) -> int:
+    from autouiqa.ai.review import AIError, plan, run_ai_review
+    from autouiqa.models import CheckReport
+    from autouiqa.report.build import build_report
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "checks.json").exists():
+        print("[중단] checks.json 없음 — 먼저 check(또는 run)")
+        return 2
+    report = CheckReport.model_validate_json((run_dir / "checks.json").read_text(encoding="utf-8"))
+    p = plan(config, report)
+    print(f"AI 보조 계획: 확인 필요 묶음 {p['targets']}개 중 {p['calls']}개 호출" +
+          (f" (상한으로 {p['skipped_by_limit']}개 제외)" if p['skipped_by_limit'] else "") +
+          f", 제공자 {p['provider']}/{p['model'] or '-'}, 추정 비용 약 {p['est_cost_krw']}원")
+    print(f"  보내는 것: {p['sends']}")
+    if args.dry_run:
+        print("  --dry-run: 호출하지 않았습니다.")
+        return 0
+    try:
+        usage = run_ai_review(config, run_dir)
+    except AIError as e:
+        print(f"[중단] {e}")
+        return 1
+    build_report(run_dir)
+    cost = f"{usage['cost_krw']}원" if usage["cost_krw"] is not None else usage["cost_note"]
+    print(f"AI 보조 완료: 호출 {usage['calls']}회(오류 {usage['errors']}), 토큰 입력 {usage['input_tokens']}·출력 {usage['output_tokens']}, 비용 {cost}")
+    print(f"  의견 분포: {usage['verdicts']} — 판정은 바꾸지 않았고 리포트 근거에 'AI 참고 의견'으로만 붙음")
+    return 0
+
+
+def _cmd_collect_android(args) -> int:
+    from autouiqa.collect.android import AndroidError, collect_android
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    try:
+        run_dir, cap = collect_android(config, args.screen, Path(args.out),
+                                       Path(args.run) if args.run else None, serial=args.serial,
+                                       config_path=Path(args.config))
+    except AndroidError as e:
+        print(f"[중단] {e}")
+        return 1
+    kind = "에뮬레이터" if cap.emulated else "실기기"
+    print(f"Android 수집: {run_dir}  화면 {cap.screen_id} · {cap.browser_version} ({kind}) · "
+          f"{cap.viewport.width}×{cap.viewport.height}dp · 요소 {len(cap.elements)}개 · 앱 {cap.url}")
+    print("  화면을 누르지 않고 지금 상태만 찍었습니다. 다른 화면은 기기에서 띄운 뒤 --run으로 같은 실행에 추가,")
+    print(f"  끝나면: python -m autouiqa check {args.config} {run_dir} && python -m autouiqa report {run_dir}")
+    return 0
+
+
 def _cmd_run(args) -> int:
     from autouiqa.checks.engine import dump_summary, run_checks
     from autouiqa.collect.browser import collect
@@ -285,6 +337,18 @@ def main(argv: list[str] | None = None) -> int:
     p_log.add_argument("--browser", default="chromium", choices=["chromium", "firefox", "webkit"])
     p_log.add_argument("--overwrite", action="store_true")
     p_log.set_defaults(func=_cmd_login)
+    p_ai = sub.add_parser("ai-review", help="확인 필요 결과에 AI 참고 의견 붙이기(기본 꺼짐, --dry-run으로 비용 먼저)")
+    p_ai.add_argument("config")
+    p_ai.add_argument("run_dir")
+    p_ai.add_argument("--dry-run", action="store_true", help="호출하지 않고 호출 수·추정 비용·보내는 내용만 표시")
+    p_ai.set_defaults(func=_cmd_ai_review)
+    p_and = sub.add_parser("collect-android", help="연결된 Android 기기·에뮬레이터의 지금 화면을 수집(누르지 않음)")
+    p_and.add_argument("config")
+    p_and.add_argument("--screen", required=True, help="설정의 화면 id(기획서 절 연결용)")
+    p_and.add_argument("--out", default="runs")
+    p_and.add_argument("--run", help="기존 실행 폴더에 추가")
+    p_and.add_argument("--serial", help="기기가 여러 대면 adb serial")
+    p_and.set_defaults(func=_cmd_collect_android)
     p_exp = sub.add_parser("export", help="결함을 DefectLens 형식 폴더·Jira 초안(Markdown/CSV)으로 내보내기(외부 호출 없음)")
     p_exp.add_argument("run_dir")
     p_exp.add_argument("--defectlens", help="DefectLens 형식 폴더를 만들 곳")

@@ -1,0 +1,191 @@
+"""Android 네이티브 화면 수집 (Phase 6, 2026-12-10): adb로 지금 떠 있는 화면의 스크린샷 + UI 계층(uiautomator)을 받아
+웹 수집과 같은 Capture JSON으로 바꾼다 → 기존 검사(기획서 문구·깨진 문자·터치 영역·글자 겹침·시각 회귀)를 그대로 씀.
+
+원칙
+- 읽기 전용: 화면을 누르거나 입력하지 않는다. 사람이(또는 기존 Appium 시나리오가) 화면을 띄워 두면 그 상태를 찍기만.
+- 좌표: uiautomator bounds는 기기 픽셀 → density(dpi/160)로 나눠 dp(웹 CSS px에 해당)로 저장, dpr=density.
+- 실기기/에뮬레이터 구분(ro.kernel.qemu)을 emulated에 기록. 기기 모델·OS 버전은 기기가 알려 주는 값만.
+- 웹 전용 값(계산 스타일·스크롤 폭·이미지 원본 크기)은 없음 → 그 값이 필요한 검사는 NOT_APPLICABLE이 되도록 비워 둠.
+- 개인정보: 실기기 화면에는 개인정보가 있을 수 있음 — 텍스트는 Capture에 그대로 남으므로 결과 폴더(runs/)는 커밋 금지 규칙 그대로.
+"""
+
+import hashlib
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from pathlib import Path
+
+from autouiqa.collect.safety import mask_sensitive
+from autouiqa.models import Capture
+
+_BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+CLICKABLE_ROLE = "button"
+CLASS_ROLE = {"EditText": "textbox", "CheckBox": "checkbox", "RadioButton": "radio", "Switch": "switch",
+              "ImageView": "img", "ImageButton": "button", "Button": "button", "SeekBar": "slider", "Spinner": "combobox"}
+
+
+class AndroidError(Exception):
+    pass
+
+
+def _role(cls: str, clickable: bool, checkable: bool) -> str | None:
+    short = cls.rsplit(".", 1)[-1]
+    for k, v in CLASS_ROLE.items():
+        if short.endswith(k):
+            return v
+    if checkable:
+        return "checkbox"
+    return CLICKABLE_ROLE if clickable else None
+
+
+def parse_hierarchy(xml_text: str, density: float, screen_h_px: int | None = None) -> list[dict]:
+    """uiautomator dump XML → Element dict 목록(dp 좌표). bounds는 보이는 부분만이라
+    스크롤 가능한 조상(scrollable="true")의 위·아래 끝에 닿은 요소는 스크롤로 잘린 것 → clipped(크기 검사 제외).
+    화면 끝으로 보면 안 됨: 에뮬레이터에서 앱 창 끝(2337px)≠화면 끝(2400px), 상단 버튼은 y=0이어도 안 잘림."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise AndroidError(f"UI 계층 XML 읽기 실패: {e}") from e
+    out = []
+    scroll_box: dict[int, tuple[int, int]] = {}  # id(node) → 가장 가까운 스크롤 조상의 (위, 아래) px
+
+    def walk(n, box):
+        for c in n.findall("node"):
+            scroll_box[id(c)] = box
+            cm = _BOUNDS.match(c.get("bounds", ""))
+            walk(c, (int(cm.group(2)), int(cm.group(4))) if cm and c.get("scrollable") == "true" else box)
+    walk(root, None)
+    for node in root.iter("node"):
+        m = _BOUNDS.match(node.get("bounds", ""))
+        if not m:
+            continue
+        py0, py1 = int(m.group(2)), int(m.group(4))
+        box = scroll_box.get(id(node))
+        clipped = bool(box) and (py1 >= box[1] or py0 <= box[0])
+        x0, y0, x1, y1 = (int(v) / density for v in m.groups())
+        text = (node.get("text") or "").strip()
+        desc = (node.get("content-desc") or "").strip()
+        rid = node.get("resource-id") or None
+        cls = node.get("class") or "View"
+        clickable = node.get("clickable") == "true"
+        checkable = node.get("checkable") == "true"
+        if not (text or desc or rid or clickable or checkable or cls.endswith("ImageView")):
+            continue
+        w, h = max(0.0, x1 - x0), max(0.0, y1 - y0)
+        bbox = {"x": round(x0, 2), "y": round(y0, 2), "width": round(w, 2), "height": round(h, 2)}
+        role = _role(cls, clickable, checkable)
+        idx = len(out)
+        out.append({
+            "idx": idx, "tag": cls.rsplit(".", 1)[-1].lower(), "role": role,
+            "name": desc or (text if role in ("button", "checkbox", "radio", "switch") else None),
+            "text": text, "testid": rid.split("/", 1)[-1] if rid else None, "id": rid,
+            "selector": f"{cls}[{idx}]" + (f"#{rid}" if rid else ""),
+            "bbox": bbox, "visible": node.get("visible-to-user", "true") != "false" and w > 0 and h > 0,
+            "scroll": {}, "styles": {},
+            "text_rects": [bbox] if text else [],  # 네이티브는 줄 영역을 몰라 요소 영역으로 근사
+            "fixed": False, "inline_in_text": False, "clipped": clipped,
+            "form": {"type": "checkbox" if checkable else None, "placeholder": None,
+                     "disabled": node.get("enabled") == "false",
+                     "checked": node.get("checked") == "true" if checkable else None,
+                     "value_length": None} if (checkable or cls.endswith("EditText")) else None,
+        })
+    return out
+
+
+def _adb(adb: str, serial: str | None, *args, binary: bool = False, timeout: int = 30):
+    cmd = [adb] + (["-s", serial] if serial else []) + list(args)
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    if r.returncode != 0:
+        raise AndroidError(f"adb {' '.join(args[:2])} 실패: {r.stderr.decode(errors='replace').strip()[:200]}")
+    return r.stdout if binary else r.stdout.decode("utf-8", errors="replace")
+
+
+def device_info(adb: str, serial: str | None) -> dict:
+    prop = lambda k: _adb(adb, serial, "shell", "getprop", k).strip()  # noqa: E731
+    size = _adb(adb, serial, "shell", "wm", "size").strip().rsplit(" ", 1)[-1]
+    dens = _adb(adb, serial, "shell", "wm", "density").strip().splitlines()[-1].rsplit(" ", 1)[-1]
+    w, h = (int(v) for v in size.split("x"))
+    return {"model": prop("ro.product.model"), "android": prop("ro.build.version.release"),
+            "emulator": prop("ro.kernel.qemu") == "1" or prop("ro.boot.qemu") == "1",
+            "width_px": w, "height_px": h, "density": int(dens) / 160}
+
+
+def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, serial: str | None = None,
+                    state: str | None = None) -> Capture:
+    started, t0 = datetime.now().astimezone().isoformat(timespec="seconds"), time.perf_counter()
+    info = device_info(adb, serial)
+    png = _adb(adb, serial, "exec-out", "screencap", "-p", binary=True)
+    if not png.startswith(b"\x89PNG"):
+        raise AndroidError("스크린샷이 PNG가 아님(기기 잠금·보안 화면일 수 있음)")
+    _adb(adb, serial, "shell", "uiautomator", "dump", "/sdcard/autouiqa_dump.xml", timeout=60)
+    xml_text = _adb(adb, serial, "exec-out", "cat", "/sdcard/autouiqa_dump.xml")
+    _adb(adb, serial, "shell", "rm", "-f", "/sdcard/autouiqa_dump.xml")
+    pkg = re.search(r'package="([^"]+)"', xml_text)
+    elements = parse_hierarchy(xml_text, info["density"], screen_h_px=info["height_px"])
+
+    shot_rel = Path(screen_id) / "android_device.png"
+    (out_dir / shot_rel).parent.mkdir(parents=True, exist_ok=True)
+    (out_dir / shot_rel).write_bytes(png)
+    d = info["density"]
+    vw, vh = round(info["width_px"] / d), round(info["height_px"] / d)
+    return Capture.model_validate({
+        "screen_id": screen_id, "screen_name": screen_name, "state": state,
+        "url": f"android://{pkg.group(1) if pkg else 'unknown'}", "browser": "android",
+        "browser_version": f"Android {info['android']} · {info['model']}",
+        "platform": f"Android {info['android']}", "emulated": info["emulator"],
+        "viewport": {"name": "device", "width": vw, "height": vh, "device_scale_factor": d, "is_mobile": True},
+        "status": "OK", "screenshot": shot_rel.as_posix(), "screenshot_sha256": hashlib.sha256(png).hexdigest(),
+        "title": mask_sensitive(screen_name), "lang": None,
+        "document": {"scroll_width": vw, "scroll_height": vh, "client_width": vw, "inner_width": vw,
+                     "inner_height": vh, "device_pixel_ratio": d},
+        "elements": elements, "started_at": started, "duration_sec": round(time.perf_counter() - t0, 2),
+    })
+
+
+def find_adb() -> str | None:
+    import os
+    import shutil
+    found = shutil.which("adb")
+    if found:
+        return found
+    for base in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
+                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")):
+        if base:
+            p = Path(base) / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
+            if p.exists():
+                return str(p)
+    return None
+
+
+def collect_android(config, screen_id: str, out_root: Path, run_dir: Path | None = None,
+                    serial: str | None = None, config_path: Path | None = None) -> tuple[Path, Capture]:
+    """지금 기기에 떠 있는 화면을 설정의 화면 하나로 수집. run_dir를 주면 그 실행에 추가(같은 화면 이름이면 거부)."""
+    from autouiqa import __version__
+    from autouiqa.models import RunManifest
+    screen = next((s for s in config.screens if s.id == screen_id), None)
+    if screen is None:
+        raise AndroidError(f"설정에 화면 '{screen_id}'가 없음")
+    adb = find_adb()
+    if not adb:
+        raise AndroidError("adb를 찾을 수 없음(Android SDK platform-tools 설치·PATH 확인)")
+    if run_dir is None:
+        run_dir = out_root / datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_dir.mkdir(parents=True, exist_ok=False)
+        cfg_hash = hashlib.sha256(config_path.read_bytes()).hexdigest() if config_path and config_path.exists() else ""
+        manifest = RunManifest(run_id=run_dir.name, project=config.name, config_sha256=cfg_hash, tool_version=__version__,
+                               started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                               duration_sec=0, captures=[], counts={})
+    else:
+        manifest = RunManifest.model_validate_json((run_dir / "run.json").read_text(encoding="utf-8"))
+    rel = f"{screen_id}/android_device.json"
+    if rel in manifest.captures:
+        raise AndroidError(f"이 실행에 이미 '{screen_id}' 화면이 있음 — 새 실행으로 수집")
+    cap = capture_android(adb, screen.id, screen.name, run_dir, serial=serial, state=screen.state)
+    (run_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
+    manifest.captures.append(rel)
+    manifest.counts["OK"] = manifest.counts.get("OK", 0) + 1
+    manifest.page_loads = None
+    (run_dir / "run.json").write_text(manifest.model_dump_json(indent=1), encoding="utf-8")
+    return run_dir, cap

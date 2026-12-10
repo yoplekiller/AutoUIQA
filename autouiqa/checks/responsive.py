@@ -78,7 +78,7 @@ def _is_target(el: Element) -> bool:
 
 def check_touch_targets(cap: Capture, rel: str) -> list[CheckResult]:
     # fixed 안의 버튼도 손가락으로 누름 — fixed 제외는 글자 겹침에만 적용
-    targets = [e for e in cap.elements if _is_target(e) and e.visible and not _in_masked(e, cap)
+    targets = [e for e in cap.elements if _is_target(e) and e.visible and not e.clipped and not _in_masked(e, cap)
                and e.bbox.width > 1 and e.bbox.height > 1]
     # 간격 예외 판정에는 fixed 안의 대상도 이웃으로 셈(실제로 손가락이 닿을 수 있음)
     neighbours = [e for e in cap.elements if _is_target(e) and e.visible and e.bbox.width > 1 and e.bbox.height > 1]
