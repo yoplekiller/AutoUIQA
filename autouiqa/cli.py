@@ -4,7 +4,8 @@
   python -m autouiqa init <폴더>        예시 설정 파일 만들기(이미 있으면 덮어쓰지 않음)
   python -m autouiqa validate <config>  설정 검증 + 요약 출력
 
-화면 수집·검증(run)은 Phase 1-2 이후 — 아직 없다.
+  python -m autouiqa collect <config> [--browser ..] [--viewport ..] [--screen ..] [--out runs]
+                                        화면 수집(스크린샷 + DOM 요소 + 콘솔·네트워크 오류). 검증·리포트는 아직 없음.
 """
 
 import argparse
@@ -76,6 +77,20 @@ def _cmd_validate(args) -> int:
     return 0
 
 
+def _cmd_collect(args) -> int:
+    from autouiqa.collect.browser import collect
+    try:
+        config = load_config(args.config)
+    except (FileNotFoundError, ValidationError) as e:
+        print(f"[오류] 설정을 읽을 수 없습니다 — 먼저 validate로 확인하세요: {type(e).__name__}")
+        return 2
+    out_dir, manifest = collect(config, Path(args.out), config_path=Path(args.config),
+                                browsers=args.browser, viewports=args.viewport, screens=args.screen)
+    print(f"수집 완료: {out_dir}  {manifest.counts}  {manifest.duration_sec}초")
+    print("  ※ 모바일·WebKit은 Playwright 에뮬레이션 결과입니다(실기기·실제 Safari 아님).")
+    return 0 if not manifest.counts.get("FAILED") else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure") and (sys.stdout.encoding or "").lower() != "utf-8":
         sys.stdout.reconfigure(encoding="utf-8")
@@ -88,5 +103,12 @@ def main(argv: list[str] | None = None) -> int:
     p_val = sub.add_parser("validate", help="설정 파일 검증")
     p_val.add_argument("config")
     p_val.set_defaults(func=_cmd_validate)
+    p_col = sub.add_parser("collect", help="화면 수집(스크린샷·DOM·콘솔/네트워크 오류)")
+    p_col.add_argument("config")
+    p_col.add_argument("--browser", action="append", help="여러 번 지정 가능. 생략하면 설정의 전체")
+    p_col.add_argument("--viewport", action="append")
+    p_col.add_argument("--screen", action="append")
+    p_col.add_argument("--out", default="runs")
+    p_col.set_defaults(func=_cmd_collect)
     args = parser.parse_args(argv)
     return args.func(args)

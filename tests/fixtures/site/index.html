@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>수집 테스트</title>
+<style>
+  body { margin: 0; font-family: sans-serif; }
+  .truncate { width: 80px; white-space: nowrap; overflow: hidden; }
+  .ellipsis { width: 80px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .offscreen { position: absolute; left: 2000px; top: 10px; }
+  .stretched { width: 200px; height: 50px; object-fit: fill; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1 data-testid="title">오늘 누가 같이 먹었나요?</h1>
+  <label for="name">참여자 이름</label>
+  <input id="name" placeholder="ex)재민" value="secret-value">
+  <button data-testid="next" disabled>다음</button>
+  <div class="truncate" data-testid="cut">아주아주아주아주 긴 메뉴 이름입니다</div>
+  <div class="ellipsis" data-testid="ell">말줄임이 의도된 긴 문장입니다</div>
+  <span class="offscreen" data-testid="off">화면 밖</span>
+  <img data-testid="ok-img" src="square.svg" alt="정사각형">
+  <img data-testid="stretched" class="stretched" src="square.svg" alt="늘어난 이미지">
+  <img data-testid="broken" src="missing.png">
+  <img data-testid="external" src="https://tracker.example.net/pixel.gif" alt="">
+  <p class="hidden">숨은 문구</p>
+  <script>
+    console.error("결제 실패 token=abc123 user@example.com");
+    fetch("https://api.outside.example.org/data?api_key=XYZ").catch(() => {});
+  </script>
+</body>
+</html>

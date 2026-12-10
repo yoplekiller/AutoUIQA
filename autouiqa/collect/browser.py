@@ -1,0 +1,178 @@
+"""Playwright 화면 수집기 (Phase 1-2, 2026-12-10).
+
+화면 × 브라우저 × viewport마다: 전체 페이지 스크린샷(원본, 이후 수정 안 함) + DOM 요소 JSON +
+콘솔 오류·페이지 오류·네트워크 실패를 runs/<run_id>/ 아래에 저장한다.
+
+- 허용 도메인 밖 요청은 route에서 abort하고 "blocked"로 기록한다.
+- 사용자 시나리오(screen.scenario)는 아직 미지원 → 그 화면은 SKIPPED(상태가 다른 화면을 찍어 비교하는 오판 방지).
+- 결과에는 항상 emulated=True — Playwright WebKit·모바일 에뮬레이션은 실제 Safari·실기기가 아니다.
+"""
+
+import hashlib
+import json
+import platform
+import time
+from datetime import datetime
+from pathlib import Path
+
+from autouiqa import __version__
+from autouiqa.collect.safety import host_allowed, mask_sensitive
+from autouiqa.config import ProjectConfig, Screen, Viewport
+from autouiqa.models import Capture, ConsoleMessage, NetworkIssue, RunManifest, ViewportInfo
+
+DOM_EXTRACT_JS = (Path(__file__).parent / "dom_extract.js").read_text(encoding="utf-8")
+NAV_TIMEOUT_MS = 30_000
+SETTLE_MS = 300  # networkidle 뒤 폰트·이미지 디코딩 여유
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _vp_info(vp: Viewport, browser: str) -> ViewportInfo:
+    return ViewportInfo(name=vp.name, width=vp.width, height=vp.height,
+                        device_scale_factor=vp.device_scale_factor,
+                        is_mobile=vp.is_mobile and browser != "firefox")
+
+
+def _base_capture(config: ProjectConfig, screen: Screen, browser: str, vp: Viewport, **kw) -> dict:
+    return dict(screen_id=screen.id, screen_name=screen.name, state=screen.state, url=config.screen_url(screen),
+                browser=browser, platform=f"{platform.system()} {platform.release()}", emulated=True,
+                viewport=_vp_info(vp, browser), **kw)
+
+
+def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: Screen, vp: Viewport,
+                 out_dir: Path) -> Capture:
+    started, t0 = _now(), time.perf_counter()
+    if screen.scenario:
+        return Capture(**_base_capture(config, screen, browser_name, vp, status="SKIPPED",
+                                       reason="사용자 시나리오는 아직 미지원(Phase 1-2 이후)",
+                                       started_at=started, duration_sec=0.0))
+
+    ctx_args = {"viewport": {"width": vp.width, "height": vp.height}, "device_scale_factor": vp.device_scale_factor}
+    if vp.is_mobile and browser_name != "firefox":  # Firefox는 is_mobile 미지원
+        ctx_args.update(is_mobile=True, has_touch=True)
+    if config.auth and config.auth.storage_state:
+        if not config.auth.storage_state.exists():
+            return Capture(**_base_capture(config, screen, browser_name, vp, status="BLOCKED",
+                                           reason="인증 storage_state 파일이 없음",
+                                           started_at=started, duration_sec=0.0))
+        ctx_args["storage_state"] = str(config.auth.storage_state)
+
+    console, page_errors, network = [], [], []
+    allowed = config.safety.allowed_domains
+    context = browser_obj.new_context(**ctx_args)
+    try:
+        page = context.new_page()
+
+        def _route(route):
+            req = route.request
+            if host_allowed(req.url, allowed):
+                route.continue_()
+            else:
+                network.append(NetworkIssue(url=mask_sensitive(req.url), kind="blocked",
+                                            resource_type=req.resource_type, detail="허용 도메인 밖"))
+                route.abort()
+
+        page.route("**/*", _route)
+        page.on("console", lambda m: console.append(ConsoleMessage(
+            type=m.type, text=mask_sensitive(m.text),
+            location=mask_sensitive(f"{m.location.get('url', '')}:{m.location.get('lineNumber', '')}") if m.location else None,
+        )) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: page_errors.append(mask_sensitive(str(e))))
+        page.on("requestfailed", lambda r: network.append(NetworkIssue(
+            url=mask_sensitive(r.url), kind="failed", resource_type=r.resource_type,
+            detail=mask_sensitive(r.failure or None))) if host_allowed(r.url, allowed) else None)
+        page.on("response", lambda r: network.append(NetworkIssue(
+            url=mask_sensitive(r.url), kind="http_error", status=r.status,
+            resource_type=r.request.resource_type)) if r.status >= 400 else None)
+
+        url = config.screen_url(screen)
+        try:
+            response = page.goto(url, wait_until="load", timeout=NAV_TIMEOUT_MS)
+            try:
+                page.wait_for_load_state("networkidle", timeout=10_000)
+            except Exception:
+                pass  # 폴링하는 페이지는 networkidle이 안 옴 — load까지면 수집은 진행
+            page.wait_for_timeout(SETTLE_MS)
+        except Exception as e:
+            return Capture(**_base_capture(config, screen, browser_name, vp, status="FAILED",
+                                           reason=mask_sensitive(f"페이지 열기 실패: {type(e).__name__}: {str(e).splitlines()[0]}"),
+                                           browser_version=browser_obj.version, console=console,
+                                           page_errors=page_errors, network=network,
+                                           started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
+
+        dom = page.evaluate(DOM_EXTRACT_JS)
+        shot_rel = Path(screen.id) / f"{browser_name}_{vp.name}.png"
+        shot_abs = out_dir / shot_rel
+        shot_abs.parent.mkdir(parents=True, exist_ok=True)
+        # 설정의 마스크(현재 시간·광고 등 변하는 영역)는 촬영할 때 가린다 — 찍은 뒤 원본을 고치지 않음
+        masks = [m for m in config.masks if not m.screens or screen.id in m.screens]
+        page.screenshot(path=str(shot_abs), full_page=True, animations="disabled", caret="hide",
+                        mask=[page.locator(m.selector) for m in masks], mask_color="#FF00FF")
+
+        return Capture(**_base_capture(
+            config, screen, browser_name, vp,
+            status="OK", final_url=mask_sensitive(page.url), http_status=response.status if response else None,
+            browser_version=browser_obj.version, screenshot=shot_rel.as_posix(),
+            masked_selectors=[m.selector for m in masks],
+            screenshot_sha256=_sha256(shot_abs), title=dom["title"], lang=dom["lang"],
+            document=dom["document"], elements=dom["elements"], console=console,
+            page_errors=page_errors, network=network,
+            started_at=started, duration_sec=round(time.perf_counter() - t0, 2),
+        ))
+    finally:
+        context.close()
+
+
+def collect(config: ProjectConfig, out_root: Path, config_path: Path | None = None,
+            browsers: list[str] | None = None, viewports: list[str] | None = None,
+            screens: list[str] | None = None, run_id: str | None = None) -> tuple[Path, RunManifest]:
+    from playwright.sync_api import sync_playwright
+
+    run_id = run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = out_root / run_id
+    out_dir.mkdir(parents=True, exist_ok=False)  # 이전 실행 결과를 덮어쓰지 않음
+    started, t0 = _now(), time.perf_counter()
+
+    sel_browsers = [b for b in config.browsers if not browsers or b in browsers]
+    sel_screens = [s for s in config.screens if not screens or s.id in screens]
+    vp_by_name = {v.name: v for v in config.viewports}
+
+    capture_files, counts = [], {}
+    with sync_playwright() as p:
+        for bname in sel_browsers:
+            browser_obj = getattr(p, bname).launch()
+            try:
+                for screen in sel_screens:
+                    names = screen.viewports or list(vp_by_name)
+                    for vname in names:
+                        if viewports and vname not in viewports:
+                            continue
+                        cap = capture_page(browser_obj, bname, config, screen, vp_by_name[vname], out_dir)
+                        rel = Path(screen.id) / f"{bname}_{vname}.json"
+                        (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+                        (out_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
+                        capture_files.append(rel.as_posix())
+                        counts[cap.status] = counts.get(cap.status, 0) + 1
+                        print(f"  [{cap.status}] {screen.id} · {bname} · {vname}"
+                              f"{' — ' + cap.reason if cap.reason else ''}"
+                              f"{f' (요소 {len(cap.elements)}개)' if cap.status == 'OK' else ''}")
+            finally:
+                browser_obj.close()
+
+    cfg_hash = _sha256(config_path) if config_path and config_path.exists() else \
+        hashlib.sha256(config.model_dump_json().encode()).hexdigest()
+    manifest = RunManifest(run_id=run_id, project=config.name, config_sha256=cfg_hash, tool_version=__version__,
+                           started_at=started, duration_sec=round(time.perf_counter() - t0, 2),
+                           captures=capture_files, counts=counts)
+    (out_dir / "run.json").write_text(manifest.model_dump_json(indent=1), encoding="utf-8")
+    return out_dir, manifest
+
+
+def load_capture(path: Path) -> Capture:
+    return Capture.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))

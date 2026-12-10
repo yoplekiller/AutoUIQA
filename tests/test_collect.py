@@ -1,0 +1,181 @@
+"""수집기 통합 테스트 (Phase 1-2) — 로컬 정적 HTML을 127.0.0.1에서 띄워 실제 브라우저로 수집.
+
+외부 네트워크는 쓰지 않는다(외부 도메인 요청은 수집기가 막는지 확인하는 용도로만 페이지에 있음).
+브라우저가 설치돼 있지 않으면 건너뛴다.
+"""
+
+import functools
+import hashlib
+import http.server
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+from autouiqa.config import ProjectConfig
+
+SITE = Path(__file__).parent / "fixtures" / "site"
+pytestmark = pytest.mark.browser
+
+
+@pytest.fixture(scope="module")
+def site_url():
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(SITE))
+    handler.log_message = lambda *a, **k: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def _config(base_url, browsers=("chromium",)):
+    return ProjectConfig.model_validate({
+        "name": "fixture",
+        "base_url": base_url,
+        "browsers": list(browsers),
+        "viewports": [
+            {"name": "mobile", "width": 390, "height": 844, "is_mobile": True},
+            {"name": "desktop", "width": 1280, "height": 800},
+        ],
+        "screens": [
+            {"id": "home", "name": "홈", "url": "/index.html"},
+            {"id": "flow", "name": "시나리오 화면", "url": "/index.html", "scenario": "flow.py", "viewports": ["desktop"]},
+        ],
+        "masks": [{"selector": "#name", "reason": "입력값", "screens": ["home"]}],
+    })
+
+
+def _can_launch(name):
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            getattr(p, name).launch().close()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.fixture(scope="module")
+def chromium_run(site_url, tmp_path_factory):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    from autouiqa.collect.browser import collect
+    out_root = tmp_path_factory.mktemp("runs")
+    out_dir, manifest = collect(_config(site_url), out_root, run_id="r1")
+    return out_root, out_dir, manifest
+
+
+def _cap(out_dir, rel):
+    from autouiqa.collect.browser import load_capture
+    return load_capture(out_dir / rel)
+
+
+def _el(cap, testid):
+    return next(e for e in cap.elements if e.testid == testid)
+
+
+def test_manifest_and_files(chromium_run):
+    _, out_dir, manifest = chromium_run
+    assert manifest.counts == {"OK": 2, "SKIPPED": 1}
+    assert sorted(manifest.captures) == ["flow/chromium_desktop.json", "home/chromium_desktop.json", "home/chromium_mobile.json"]
+    saved = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+    assert saved["run_id"] == "r1"
+
+
+def test_screenshot_saved_with_hash(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    shot = out_dir / cap.screenshot
+    assert cap.status == "OK" and shot.exists()
+    assert hashlib.sha256(shot.read_bytes()).hexdigest() == cap.screenshot_sha256
+    assert cap.emulated is True and cap.http_status == 200 and cap.lang == "ko"
+
+
+def test_dom_facts_needed_by_checks(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    assert _el(cap, "title").text == "오늘 누가 같이 먹었나요?" and _el(cap, "title").role == "heading"
+    cut = _el(cap, "cut")
+    assert cut.scroll["scrollWidth"] > cut.scroll["clientWidth"] and cut.styles["textOverflow"] == "clip"
+    assert _el(cap, "ell").styles["textOverflow"] == "ellipsis"
+    assert _el(cap, "off").bbox.x >= 2000
+    assert cap.document.scroll_width > cap.document.inner_width  # 화면 밖 요소 때문에 가로 스크롤
+    assert _el(cap, "next").form.disabled is True
+    name_input = next(e for e in cap.elements if e.id == "name")
+    assert name_input.form.placeholder == "ex)재민" and name_input.name == "참여자 이름"
+    assert name_input.form.value_length == len("secret-value")
+    assert "secret-value" not in (out_dir / "home/chromium_desktop.json").read_text(encoding="utf-8")
+
+
+def test_image_facts(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    broken = _el(cap, "broken")
+    assert broken.image.natural_width == 0 and broken.image.has_alt_attr is False
+    stretched = _el(cap, "stretched")
+    assert (stretched.image.natural_width, stretched.image.natural_height) == (100, 100)
+    assert (stretched.bbox.width, stretched.bbox.height) == (200, 50) and stretched.styles["objectFit"] == "fill"
+    assert _el(cap, "ok-img").image.alt == "정사각형"
+
+
+def test_network_console_and_blocking(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    blocked = [n.url for n in cap.network if n.kind == "blocked"]
+    assert any("tracker.example.net" in u for u in blocked)
+    assert any("api.outside.example.org" in u for u in blocked) and not any("XYZ" in u for u in blocked)
+    assert any(n.kind == "http_error" and n.status == 404 and n.url.endswith("missing.png") for n in cap.network)
+    texts = [c.text for c in cap.console if c.type == "error"]
+    assert any("결제 실패" in t for t in texts)
+    assert not any("abc123" in t or "user@example.com" in t for t in texts)
+
+
+def test_hidden_element_marked_not_visible(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    hidden = next(e for e in cap.elements if e.text == "숨은 문구")
+    assert hidden.visible is False
+
+
+def test_mobile_viewport_recorded_as_emulation(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_mobile.json")
+    assert cap.viewport.is_mobile is True and cap.emulated is True
+    assert cap.document.client_width == 390  # 레이아웃 viewport(meta viewport 기준)
+
+
+def test_scenario_screen_is_skipped_not_faked(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "flow/chromium_desktop.json")
+    assert cap.status == "SKIPPED" and "시나리오" in cap.reason and cap.screenshot is None
+
+
+def test_existing_run_is_not_overwritten(chromium_run, site_url):
+    from autouiqa.collect.browser import collect
+    out_root, _, _ = chromium_run
+    with pytest.raises(FileExistsError):
+        collect(_config(site_url), out_root, run_id="r1")
+
+
+@pytest.mark.parametrize("engine", ["firefox", "webkit"])
+def test_other_engines_collect_same_facts(engine, site_url, tmp_path):
+    if not _can_launch(engine):
+        pytest.skip(f"{engine} 미설치")
+    from autouiqa.collect.browser import collect, load_capture
+    out_dir, manifest = collect(_config(site_url, browsers=[engine]), tmp_path, screens=["home"],
+                                viewports=["desktop"], run_id="e")
+    cap = load_capture(out_dir / f"home/{engine}_desktop.json")
+    assert cap.status == "OK" and cap.browser == engine
+    assert _el(cap, "broken").image.natural_width == 0
+    assert any(n.kind == "blocked" for n in cap.network)
+
+
+def test_mask_applied_at_capture(chromium_run):
+    _, out_dir, _ = chromium_run
+    cap = _cap(out_dir, "home/chromium_desktop.json")
+    assert cap.masked_selectors == ["#name"]
+    from PIL import Image
+    box = next(e for e in cap.elements if e.id == "name").bbox
+    img = Image.open(out_dir / cap.screenshot).convert("RGB")
+    assert img.getpixel((int(box.x + box.width / 2), int(box.y + box.height / 2))) == (255, 0, 255)

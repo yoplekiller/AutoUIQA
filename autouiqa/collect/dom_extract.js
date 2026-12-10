@@ -1,0 +1,129 @@
+// 화면의 DOM 요소 정보를 뽑는다 (Phase 1-2, 2026-12-10). page.evaluate로 실행 — 페이지를 바꾸지 않는다.
+// 검사(Phase 1-3)가 브라우저 없이 이 JSON만으로 돌 수 있게, 판정에 필요한 값만 숫자·문자열로 남긴다.
+() => {
+  const STYLE_KEYS = [
+    "display", "visibility", "opacity", "position", "zIndex",
+    "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing",
+    "color", "backgroundColor", "borderTopColor", "borderTopWidth", "borderTopLeftRadius",
+    "overflow", "overflowX", "overflowY", "textOverflow", "whiteSpace", "objectFit",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "textAlign",
+  ];
+  const IMPLICIT_ROLE = {
+    A: "link", BUTTON: "button", IMG: "img", H1: "heading", H2: "heading", H3: "heading",
+    H4: "heading", H5: "heading", H6: "heading", NAV: "navigation", MAIN: "main",
+    HEADER: "banner", FOOTER: "contentinfo", UL: "list", OL: "list", LI: "listitem",
+    TEXTAREA: "textbox", SELECT: "combobox", DIALOG: "dialog", FORM: "form", TABLE: "table",
+  };
+  const INPUT_ROLE = { checkbox: "checkbox", radio: "radio", button: "button", submit: "button",
+    range: "slider", search: "searchbox" };
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "META", "LINK", "HEAD", "TITLE", "BR"]);
+  const INTERESTING = new Set(["IMG", "INPUT", "BUTTON", "A", "SELECT", "TEXTAREA", "SVG", "VIDEO", "CANVAS", "IFRAME"]);
+
+  const ownText = (el) => Array.from(el.childNodes)
+    .filter((n) => n.nodeType === Node.TEXT_NODE)
+    .map((n) => n.textContent).join("").replace(/\s+/g, " ").trim();
+
+  const cssPath = (el) => {
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement && parts.length < 6) {
+      if (cur.id) { parts.unshift(`#${CSS.escape(cur.id)}`); break; }
+      const tag = cur.tagName.toLowerCase();
+      const sibs = cur.parentElement ? Array.from(cur.parentElement.children).filter((c) => c.tagName === cur.tagName) : [];
+      parts.unshift(sibs.length > 1 ? `${tag}:nth-of-type(${sibs.indexOf(cur) + 1})` : tag);
+      cur = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+
+  const roleOf = (el) => {
+    const explicit = el.getAttribute("role");
+    if (explicit) return explicit;
+    if (el.tagName === "INPUT") return INPUT_ROLE[(el.type || "text").toLowerCase()] || "textbox";
+    return IMPLICIT_ROLE[el.tagName] || null;
+  };
+
+  const nameOf = (el, text) => {
+    const labelled = el.getAttribute("aria-labelledby");
+    if (labelled) {
+      const t = labelled.split(/\s+/).map((id) => document.getElementById(id)?.textContent || "").join(" ").trim();
+      if (t) return t;
+    }
+    const aria = el.getAttribute("aria-label");
+    if (aria) return aria.trim();
+    if (el.tagName === "IMG") return el.getAttribute("alt");
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName)) {
+      if (el.id) {
+        const lab = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+        if (lab) return lab.textContent.trim();
+      }
+      const wrap = el.closest("label");
+      if (wrap) return wrap.textContent.trim();
+      return el.getAttribute("placeholder") || el.getAttribute("title") || null;
+    }
+    if (["BUTTON", "A"].includes(el.tagName) || roleOf(el) === "button") {
+      return (el.textContent || "").replace(/\s+/g, " ").trim() || el.getAttribute("title") || null;
+    }
+    return el.getAttribute("title") || null;
+  };
+
+  const sx = window.scrollX, sy = window.scrollY;
+  const out = [];
+  const all = document.body ? document.body.querySelectorAll("*") : [];
+  for (const el of all) {
+    if (SKIP.has(el.tagName)) continue;
+    const text = ownText(el);
+    const testid = el.getAttribute("data-testid");
+    if (!text && !testid && !INTERESTING.has(el.tagName) && !el.getAttribute("role") && !el.getAttribute("aria-label")) continue;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const styles = {};
+    for (const k of STYLE_KEYS) styles[k] = cs[k];
+    const item = {
+      idx: out.length,
+      tag: el.tagName.toLowerCase(),
+      role: roleOf(el),
+      name: nameOf(el, text),
+      text,
+      testid,
+      id: el.id || null,
+      selector: cssPath(el),
+      bbox: { x: r.left + sx, y: r.top + sy, width: r.width, height: r.height },
+      visible: r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && parseFloat(cs.opacity) > 0,
+      scroll: { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight },
+      styles,
+    };
+    if (el.tagName === "IMG") {
+      item.image = {
+        src: el.currentSrc || el.getAttribute("src"),
+        has_alt_attr: el.hasAttribute("alt"),
+        alt: el.getAttribute("alt"),
+        complete: el.complete,
+        natural_width: el.naturalWidth,
+        natural_height: el.naturalHeight,
+      };
+    }
+    if (["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(el.tagName)) {
+      item.form = {
+        type: el.getAttribute("type"),
+        placeholder: el.getAttribute("placeholder"),
+        disabled: !!el.disabled,
+        checked: el.type === "checkbox" || el.type === "radio" ? !!el.checked : null,
+        value_length: typeof el.value === "string" ? el.value.length : null, // 값 자체는 남기지 않음(개인정보)
+      };
+    }
+    out.push(item);
+  }
+  const de = document.documentElement;
+  return {
+    title: document.title,
+    lang: de.getAttribute("lang"),
+    document: {
+      scroll_width: de.scrollWidth, scroll_height: de.scrollHeight,
+      client_width: de.clientWidth, inner_width: window.innerWidth, inner_height: window.innerHeight,
+      device_pixel_ratio: window.devicePixelRatio,
+    },
+    elements: out,
+  };
+}
