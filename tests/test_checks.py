@@ -279,3 +279,24 @@ def test_spec_quotes_selects_state_specific_quotes(tmp_path):
     cfg = _cfg(tmp_path, SPEC, screens=screens)
     rs = _by(check_capture(_cap([_el(0, "이미 있는 이름이에요")]), cfg, "c"), "SPEC-TEXT")
     assert sorted((r.expected or "", r.status) for r in rs) == [("", "NOT_APPLICABLE"), ("이미 있는 이름이에요", "PASS")]
+
+
+def test_long_quote_with_inner_quotes_is_one_quote(tmp_path):
+    # 실제 기획서(개인정보처리방침 서문)에서 발견: 120자 제한 때문에 긴 문장이 빠지고 안쪽 “회사”·「법」 조각이 추출됨
+    long = "(주)컬리(이하 “회사”)는 「개인정보 보호법」제30조에 따라 " + "이용자에게 절차 및 기준을 안내하고 " * 5 + "공개합니다."
+    f = tmp_path / "s.md"
+    f.write_text(f'## 3. 목차\n| 서문 | "{long}" |\n', encoding="utf-8")
+    assert [q.text for q in extract_quotes([f], ["3. 목차"])[0]] == [long]
+
+
+def test_one_literal_char_with_placeholder_is_kept(tmp_path):
+    f = tmp_path / "s.md"
+    f.write_text('## 2. 마이\n- "찜 {n}", "쿠폰 {n}", "{n}"\n', encoding="utf-8")
+    assert [q.text for q in extract_quotes([f], ["2. 마이"])[0]] == ["찜 {n}", "쿠폰 {n}"]
+
+
+def test_one_char_quote_kept_and_gap_between_quotes_not_extracted(tmp_path):
+    # 실제 기획서에서 발견: 한 글자 "홈"을 못 읽고 따옴표 사이 틈 ", "을 문구로 뽑음
+    f = tmp_path / "s.md"
+    f.write_text('## 1. 홈\n| 탭 | "홈", "라운지", "검색" |\n', encoding="utf-8")
+    assert [q.text for q in extract_quotes([f], ["1. 홈"])[0]] == ["홈", "라운지", "검색"]

@@ -19,7 +19,8 @@ from autouiqa.models import Capture, CheckResult, Evidence
 
 RULE = "기획서 해당 절의 따옴표 문구를 공백·NFC 정규화 후 화면 텍스트와 대조"
 NEAR_RATIO = 0.8
-_QUOTES = re.compile(r"“([^”\n]{2,120})”|\"([^\"\n]{2,120})\"|「([^」\n]{2,120})」|『([^』\n]{2,120})』|‘([^’\n]{2,120})’")
+# 긴 문장(법적 고지 등)도 한 문구로 — 400자까지. 안쪽 “”·「」는 바깥 따옴표에 포함돼 따로 뽑히지 않음
+_QUOTES = re.compile(r"“([^”\n]{1,400})”|\"([^\"\n]{1,400})\"|「([^」\n]{1,400})」|『([^』\n]{1,400})』|‘([^’\n]{1,400})’")
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 # 기획서의 변수 자리 표시: {이름}, ○○, OO, [이름] → 아무 글자
 _PLACEHOLDER = re.compile(r"\{[^}]+\}|○+|◯+|O{2,}|\[[^\]]+\]")
@@ -61,8 +62,10 @@ def extract_quotes(spec_files: list[Path], refs: list[str]) -> tuple[list[SpecQu
                 for off, line in enumerate(body, start=start + 2):
                     for m in _QUOTES.finditer(line):
                         q = next(g for g in m.groups() if g)
+                        if not re.search(r"\w", q):  # 글자·숫자 없는 것(쉼표 등)은 문구 아님
+                            continue
                         # 변수 자리만 있는 따옴표("{이름}")는 무엇과도 일치해 버려 대조 불가 → 뺌
-                        if len(_PLACEHOLDER.sub("", q).strip()) < 2:
+                        if not _PLACEHOLDER.sub("", q).strip():  # "찜 {n}"처럼 고정 글자가 한 글자라도 있으면 대조
                             continue
                         quotes.append(SpecQuote(norm(q), f.name, title, off))
         if not hit:
