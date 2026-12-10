@@ -78,6 +78,34 @@
   };
 
   const sx = window.scrollX, sy = window.scrollY;
+
+  // 자기 글자가 실제로 그려진 줄 영역(요소 박스보다 정확 — 줄 간격·여백 제외). 겹침 검사(Phase 3-2)용, 20줄까지
+  const textRects = (el) => {
+    const rects = [];
+    for (const n of el.childNodes) {
+      if (n.nodeType !== Node.TEXT_NODE || !n.textContent.trim()) continue;
+      const rg = document.createRange();
+      rg.selectNodeContents(n);
+      for (const r of rg.getClientRects()) {
+        if (r.width > 0 && r.height > 0) rects.push({ x: r.left + sx, y: r.top + sy, width: r.width, height: r.height });
+        if (rects.length >= 20) return rects;
+      }
+    }
+    return rects;
+  };
+  // 자신이나 조상이 fixed·sticky면 전체 스크린샷에서 다른 내용 위에 겹쳐 보이는 게 정상
+  const inFixed = (el) => {
+    for (let p = el; p && p !== document.body; p = p.parentElement) {
+      const pos = getComputedStyle(p).position;
+      if (pos === "fixed" || pos === "sticky") return true;
+    }
+    return false;
+  };
+  const CLICKABLE = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
+  // 문장 속 링크(WCAG 2.5.8 예외): inline이고 부모 글자가 자기 글자보다 김
+  const inlineInText = (el, cs) => cs.display === "inline" && !!el.parentElement &&
+    (el.parentElement.innerText || "").trim().length > (el.innerText || "").trim().length + 1;
+
   const out = [];
   const all = document.body ? document.body.querySelectorAll("*") : [];
   for (const el of all) {
@@ -106,6 +134,9 @@
       visible: r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && parseFloat(cs.opacity) > 0,
       scroll: { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight },
       styles,
+      text_rects: text ? textRects(el) : [],
+      fixed: inFixed(el),
+      inline_in_text: CLICKABLE.has(el.tagName) ? inlineInText(el, cs) : false,
     };
     if (el.tagName === "IMG") {
       item.image = {

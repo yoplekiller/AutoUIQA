@@ -7,12 +7,13 @@ from pathlib import Path
 from autouiqa import __version__
 from autouiqa.checks.rules import DOM_CHECKS, make
 from autouiqa.checks.design import check_design
+from autouiqa.checks.responsive import check_responsive
 from autouiqa.checks.spec_text import check_spec_text
 from autouiqa.checks.visual import check_visual
 from autouiqa.config import ProjectConfig
 from autouiqa.models import Capture, CheckReport, CheckResult, RunManifest
 
-ALL_CHECKS = {**DOM_CHECKS, "SPEC-TEXT": check_spec_text, "DESIGN": check_design}
+ALL_CHECKS = {**DOM_CHECKS, "RESPONSIVE": check_responsive, "SPEC-TEXT": check_spec_text, "DESIGN": check_design}
 # 검사 그룹 → 실제로 나오는 check_id (disabled에 어느 쪽을 써도 되게)
 CHECK_IDS = {
     "TEXT-TRUNCATION": ["TEXT-TRUNCATION"],
@@ -23,6 +24,7 @@ CHECK_IDS = {
     "SPEC-TEXT": ["SPEC-TEXT"],
     "DESIGN": ["DESIGN-TEXT", "DESIGN-FONT", "DESIGN-COLOR", "DESIGN-SIZE", "DESIGN-POSITION"],
     "VISUAL": ["VISUAL-DIFF"],
+    "RESPONSIVE": ["LAYOUT-TEXT-OVERLAP", "A11Y-TOUCH-TARGET"],
 }
 
 # 화면(상태)마다 기대값이 다른 검사 — 같은 페이지를 공유해도 화면별로 돌림

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>반응형 검사 픽스처</title>
+<style>
+  body { margin: 0; font: 16px/1.6 sans-serif; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #fff; }
+  main { padding: 60px 16px 16px; }
+  .price { position: relative; height: 40px; }
+  .price .amount { position: absolute; left: 0; top: 0; }
+  .price .badge { position: absolute; left: 40px; top: 4px; }  /* 결함: 금액 글자 위에 겹침 */
+  .tall { line-height: 3; }
+  .qty button { width: 16px; height: 16px; padding: 0; font-size: 10px; }  /* 결함: 작고 붙어 있음 */
+  .lone { display: block; width: 16px; height: 16px; padding: 0; margin: 40px 0; }  /* 작지만 주변이 비어 있음 */
+  label { display: block; margin-bottom: 16px; }
+  .big { width: 120px; height: 44px; }
+</style>
+</head>
+<body>
+  <header><span>고정 헤더 제목</span></header>
+  <main>
+    <h1 data-testid="page-title">장바구니 요약</h1>
+    <div class="price"><span class="amount">12,000원</span><span class="badge">무료배송</span></div>
+    <p class="tall">줄 간격이 넓은 첫 문단</p>
+    <p class="tall">줄 간격이 넓은 둘째 문단</p>
+    <p>주문 전 <a href="#t">이용약관</a>과 <a href="#p">개인정보</a>를 확인하세요.</p>
+    <div class="qty"><button aria-label="빼기">-</button><button aria-label="더하기">+</button></div>
+    <button class="lone" aria-label="닫기">x</button>
+    <label><input type="checkbox"> 전체 동의</label>
+    <button class="big">확인</button>
+  </main>
+</body>
+</html>

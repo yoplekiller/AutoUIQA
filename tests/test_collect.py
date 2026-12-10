@@ -392,3 +392,23 @@ def test_visual_regression_unchanged_passes_and_text_change_found(tmp_path):
         assert any("오늘 누구랑" in r.message for r in vis), [r.message for r in vis]
     finally:
         server.shutdown()
+
+
+# ── 반응형 (Phase 3-2) ──
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_responsive_checks_on_real_layout(site_url, tmp_path, browser):
+    if not _can_launch(browser):
+        pytest.skip(f"{browser} 미설치")
+    from autouiqa.checks.engine import run_checks
+    from autouiqa.collect.browser import collect
+    cfg = ProjectConfig.model_validate({
+        "name": "r", "base_url": site_url, "browsers": [browser],
+        "viewports": [{"name": "m", "width": 390, "height": 844, "is_mobile": True}],
+        "screens": [{"id": "resp", "name": "반응형", "url": "/responsive.html"}],
+    })
+    run, _ = collect(cfg, tmp_path / "runs", run_id="r")
+    rs = run_checks(cfg, run).results
+    ov = [r for r in rs if r.check_id == "LAYOUT-TEXT-OVERLAP" and r.status == "REVIEW_REQUIRED"]
+    assert len(ov) == 1 and "12,000원" in ov[0].message and "무료배송" in ov[0].message, [r.message for r in ov]
+    tt = sorted(r.message.split("'")[1] for r in rs if r.check_id == "A11Y-TOUCH-TARGET" and r.status == "REVIEW_REQUIRED")
+    assert tt == ["더하기", "빼기"], tt  # 닫기(간격)·약관 링크(문장 속)·체크박스(라벨)·확인(큼)은 예외

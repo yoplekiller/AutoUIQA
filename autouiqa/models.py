@@ -50,6 +50,9 @@ class Element(BaseModel):
     styles: dict[str, str]
     image: ImageInfo | None = None
     form: FormInfo | None = None
+    text_rects: list[BBox] = Field(default_factory=list)  # 자기 글자가 그려진 줄 영역(Phase 3-2)
+    fixed: bool = False  # 자신·조상이 fixed/sticky
+    inline_in_text: bool = False  # 문장 속 링크·버튼(터치 영역 예외)
 
 
 class DocumentMetrics(BaseModel):
