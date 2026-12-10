@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 CaptureStatus = Literal["OK", "FAILED", "SKIPPED", "BLOCKED"]
+CheckStatus = Literal["PASS", "FAIL", "REVIEW_REQUIRED", "NOT_APPLICABLE", "SKIPPED", "BLOCKED", "SOURCE_CONFLICT"]
+EvidenceType = Literal["SPECIFICATION", "DESIGN", "BASELINE", "RULE", "AI_SUGGESTED"]
 
 
 class BBox(BaseModel):
@@ -37,6 +39,8 @@ class Element(BaseModel):
     role: str | None = None
     name: str | None = None
     text: str = ""
+    double_space: bool = False
+    full_text: str | None = None  # 자식 요소까지 포함한 렌더링 글자(자기 글자와 다를 때만)
     testid: str | None = None
     id: str | None = None
     selector: str
@@ -97,6 +101,7 @@ class Capture(BaseModel):
     screenshot: str | None = None  # run 폴더 기준 상대 경로
     screenshot_sha256: str | None = None
     masked_selectors: list[str] = Field(default_factory=list)  # 촬영 시 가린 영역(설정의 masks)
+    masked_regions: list[BBox] = Field(default_factory=list)  # 가린 영역의 위치 — 검사도 이 안은 건너뜀
     title: str | None = None
     lang: str | None = None
     document: DocumentMetrics | None = None
@@ -117,3 +122,39 @@ class RunManifest(BaseModel):
     duration_sec: float
     captures: list[str]  # capture JSON 상대 경로
     counts: dict[str, int]
+
+
+class Evidence(BaseModel):
+    type: EvidenceType
+    ref: str  # 규칙 id, 기획서 파일#절, 스크린샷 경로 등
+    quote: str | None = None
+
+
+class CheckResult(BaseModel):
+    check_id: str  # 예: TEXT-TRUNCATION
+    rule: str  # 사람이 읽는 규칙 설명
+    status: CheckStatus
+    severity: Literal["high", "medium", "low"] = "medium"
+    confidence: Literal["high", "medium", "low"] = "high"
+    screen_id: str
+    browser: str
+    viewport: str
+    capture: str  # capture JSON 상대 경로
+    expected: str | None = None
+    actual: str | None = None
+    selector: str | None = None
+    bbox: BBox | None = None
+    message: str
+    evidence: list[Evidence] = Field(default_factory=list)
+    fingerprint: str  # 같은 결함을 브라우저·viewport 간에 묶는 키(check_id+화면+대상+기대값)
+
+
+class CheckReport(BaseModel):
+    run_id: str
+    config_sha256: str
+    config_matches_run: bool
+    tool_version: str
+    created_at: str
+    disabled_checks: list[str]
+    counts: dict[str, int]
+    results: list[CheckResult]

@@ -116,6 +116,11 @@ class Sources(_Strict):
     baseline_dir: Path | None = None  # 승인된 기준 화면(Phase 3)
 
 
+class Checks(_Strict):
+    # 정상 화면에서 오탐이 나는 규칙은 여기서 끈다(설계: 벤치마크에서 FAIL 나는 규칙은 기본 끔)
+    disabled: list[str] = Field(default_factory=list)
+
+
 class ProjectConfig(_Strict):
     name: str
     base_url: str
@@ -123,6 +128,7 @@ class ProjectConfig(_Strict):
     viewports: list[Viewport] = Field(default_factory=lambda: [v.model_copy() for v in DEFAULT_VIEWPORTS])
     screens: list[Screen] = Field(min_length=1)
     tolerances: Tolerances = Field(default_factory=Tolerances)
+    checks: Checks = Field(default_factory=Checks)
     masks: list[Mask] = Field(default_factory=list)
     dictionary: list[str] = Field(default_factory=list)  # 고유명사·의도된 표현(오탈자 아님)
     auth: Auth | None = None

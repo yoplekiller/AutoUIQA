@@ -23,6 +23,15 @@
     .filter((n) => n.nodeType === Node.TEXT_NODE)
     .map((n) => n.textContent).join("").replace(/\s+/g, " ").trim();
 
+  // 화면에 실제로 보이는 연속 공백(nbsp 또는 white-space: pre 계열일 때만 — 일반 공백은 브라우저가 합침)
+  const visibleDoubleSpace = (el, ws) => {
+    const raw = Array.from(el.childNodes).filter((n) => n.nodeType === Node.TEXT_NODE)
+      .map((n) => n.textContent).join("").trim();
+    if (!raw) return false;
+    if (ws.startsWith("pre") || ws === "break-spaces") return / {2,}/.test(raw.replace(/\n\s*/g, "\n"));
+    return /\u00a0[ \u00a0]|[ \u00a0]\u00a0/.test(raw);
+  };
+
   const cssPath = (el) => {
     if (el.id) return `#${CSS.escape(el.id)}`;
     const parts = [];
@@ -86,6 +95,10 @@
       role: roleOf(el),
       name: nameOf(el, text),
       text,
+      double_space: visibleDoubleSpace(el, cs.whiteSpace),
+      // 자식 요소에 글자가 나뉜 경우("오늘 <b>누가</b> 먹었나요") 대조용 — 렌더링된 글자(innerText), 300자까지만
+      full_text: el.children.length && text !== (el.innerText || "").replace(/\s+/g, " ").trim()
+        ? ((el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 300) || null) : null,
       testid,
       id: el.id || null,
       selector: cssPath(el),

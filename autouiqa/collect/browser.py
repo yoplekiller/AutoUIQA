@@ -112,6 +112,13 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
         shot_abs.parent.mkdir(parents=True, exist_ok=True)
         # 설정의 마스크(현재 시간·광고 등 변하는 영역)는 촬영할 때 가린다 — 찍은 뒤 원본을 고치지 않음
         masks = [m for m in config.masks if not m.screens or screen.id in m.screens]
+        masked_regions = []
+        for m in masks:
+            for i in range(page.locator(m.selector).count()):
+                b = page.locator(m.selector).nth(i).bounding_box()
+                if b:  # bounding_box는 viewport 기준 → 문서 기준으로
+                    sx, sy = page.evaluate("[window.scrollX, window.scrollY]")
+                    masked_regions.append({"x": b["x"] + sx, "y": b["y"] + sy, "width": b["width"], "height": b["height"]})
         page.screenshot(path=str(shot_abs), full_page=True, animations="disabled", caret="hide",
                         mask=[page.locator(m.selector) for m in masks], mask_color="#FF00FF")
 
@@ -119,7 +126,7 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
             config, screen, browser_name, vp,
             status="OK", final_url=mask_sensitive(page.url), http_status=response.status if response else None,
             browser_version=browser_obj.version, screenshot=shot_rel.as_posix(),
-            masked_selectors=[m.selector for m in masks],
+            masked_selectors=[m.selector for m in masks], masked_regions=masked_regions,
             screenshot_sha256=_sha256(shot_abs), title=dom["title"], lang=dom["lang"],
             document=dom["document"], elements=dom["elements"], console=console,
             page_errors=page_errors, network=network,

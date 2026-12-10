@@ -5,7 +5,9 @@
   python -m autouiqa validate <config>  설정 검증 + 요약 출력
 
   python -m autouiqa collect <config> [--browser ..] [--viewport ..] [--screen ..] [--out runs]
-                                        화면 수집(스크린샷 + DOM 요소 + 콘솔·네트워크 오류). 검증·리포트는 아직 없음.
+                                        화면 수집(스크린샷 + DOM 요소 + 콘솔·네트워크 오류)
+  python -m autouiqa check <config> <run 폴더>   수집 결과에 규칙 검사 → <run 폴더>/checks.json
+  python -m autouiqa run <config>                collect + check. HTML 리포트는 아직 없음(Phase 1-4).
 """
 
 import argparse
@@ -91,6 +93,44 @@ def _cmd_collect(args) -> int:
     return 0 if not manifest.counts.get("FAILED") else 1
 
 
+def _load_or_report(path):
+    try:
+        return load_config(path)
+    except (FileNotFoundError, ValidationError) as e:
+        print(f"[오류] 설정을 읽을 수 없습니다 — 먼저 validate로 확인하세요: {type(e).__name__}")
+        return None
+
+
+def _cmd_check(args) -> int:
+    from autouiqa.checks.engine import dump_summary, run_checks
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    run_dir = Path(args.run_dir)
+    if not (run_dir / "run.json").exists():
+        print(f"[오류] 수집 결과가 아닙니다(run.json 없음): {run_dir}")
+        return 2
+    report = run_checks(config, run_dir, Path(args.config))
+    print(dump_summary(report))
+    print(f"저장: {run_dir / 'checks.json'}")
+    return 1 if report.counts.get("FAIL") else 0
+
+
+def _cmd_run(args) -> int:
+    from autouiqa.checks.engine import dump_summary, run_checks
+    from autouiqa.collect.browser import collect
+    config = _load_or_report(args.config)
+    if config is None:
+        return 2
+    out_dir, manifest = collect(config, Path(args.out), config_path=Path(args.config),
+                                browsers=args.browser, viewports=args.viewport, screens=args.screen)
+    print(f"수집 완료: {out_dir}  {manifest.counts}  {manifest.duration_sec}초")
+    report = run_checks(config, out_dir, Path(args.config))
+    print(dump_summary(report))
+    print("  ※ 모바일·WebKit은 Playwright 에뮬레이션 결과입니다(실기기·실제 Safari 아님).")
+    return 1 if report.counts.get("FAIL") else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure") and (sys.stdout.encoding or "").lower() != "utf-8":
         sys.stdout.reconfigure(encoding="utf-8")
@@ -110,5 +150,15 @@ def main(argv: list[str] | None = None) -> int:
     p_col.add_argument("--screen", action="append")
     p_col.add_argument("--out", default="runs")
     p_col.set_defaults(func=_cmd_collect)
+    p_chk = sub.add_parser("check", help="수집 결과에 규칙 검사")
+    p_chk.add_argument("config")
+    p_chk.add_argument("run_dir")
+    p_chk.set_defaults(func=_cmd_check)
+    p_run = sub.add_parser("run", help="수집 + 검사")
+    p_run.add_argument("config")
+    for a in ("--browser", "--viewport", "--screen"):
+        p_run.add_argument(a, action="append")
+    p_run.add_argument("--out", default="runs")
+    p_run.set_defaults(func=_cmd_run)
     args = parser.parse_args(argv)
     return args.func(args)
