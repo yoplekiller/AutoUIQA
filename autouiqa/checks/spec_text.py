@@ -103,6 +103,15 @@ def check_spec_text(cap: Capture, config: ProjectConfig, rel: str) -> list[Check
             out.append(make("SPEC-TEXT", RULE, cap, rel, "NOT_APPLICABLE", "연결된 절에 따옴표 문구가 없음"))
         return out
 
+    if screen.spec_quotes:
+        wanted = [norm(q) for q in screen.spec_quotes]
+        have = {q.text for q in quotes}
+        for w in wanted:
+            if w not in have:
+                out.append(make("SPEC-TEXT", RULE, cap, rel, "NOT_APPLICABLE",
+                                f"spec_quotes의 '{w}'가 연결된 절에 따옴표 문구로 없음 — 설정 확인",
+                                target=f"quote:{w}"))
+        quotes = [q for q in quotes if q.text in wanted]
     cands = list(_candidates(cap))
     visible = [(el, t) for el, t in cands if el.visible]
     page_text = " ".join(t for _, t in visible)

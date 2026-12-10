@@ -49,6 +49,52 @@ class FigmaRef(_Strict):
     version: str | None = None
 
 
+StepAction = Literal["goto", "click", "fill", "press", "select", "check", "uncheck", "wait_for", "wait",
+                     "local_storage", "reload"]
+
+
+class Step(_Strict):
+    """화면 상태를 만드는 사용자 정의 단계(선언형). 사람이 적은 단계만 실행 — 자동 탐색·임의 클릭 없음.
+
+    대상 지정은 하나만: selector / text(정확히 일치) / testid / role(+name). 대상은 정확히 1개여야 한다.
+    """
+    action: StepAction
+    selector: str | None = None
+    text: str | None = None
+    testid: str | None = None
+    role: str | None = None
+    name: str | None = None
+    value: str | None = None
+    value_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")  # 비밀 입력값은 환경변수 이름으로
+    url: str | None = None
+    key: str | None = None
+    ms: int | None = Field(default=None, ge=0, le=10_000)
+    items: dict[str, str] | None = None  # local_storage: 키→값(JSON 문자열 등)
+    allow_state_change: bool = False  # 차단 단어가 있는 대상을 누를 때 명시적 허용(read_only=false일 때만 유효)
+
+    @model_validator(mode="after")
+    def _check(self):
+        targets = [x for x in (self.selector, self.text, self.testid, self.role) if x]
+        needs_target = self.action in ("click", "fill", "select", "check", "uncheck")
+        if needs_target and len(targets) != 1:
+            raise ValueError(f"{self.action}: selector/text/testid/role 중 정확히 하나가 필요합니다")
+        if self.action == "wait_for" and len(targets) != 1:
+            raise ValueError("wait_for: 기다릴 대상 하나가 필요합니다")
+        if self.name and not self.role:
+            raise ValueError("name은 role과 함께 씁니다")
+        if self.action in ("fill", "select") and (self.value is None) == (self.value_env is None):
+            raise ValueError(f"{self.action}: value 또는 value_env 중 하나만")
+        if self.action == "goto" and not self.url:
+            raise ValueError("goto: url이 필요합니다")
+        if self.action == "press" and not self.key:
+            raise ValueError("press: key가 필요합니다")
+        if self.action == "wait" and self.ms is None:
+            raise ValueError("wait: ms가 필요합니다")
+        if self.action == "local_storage" and not self.items:
+            raise ValueError("local_storage: items가 필요합니다")
+        return self
+
+
 class Screen(_Strict):
     id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
     name: str
@@ -56,8 +102,12 @@ class Screen(_Strict):
     state: str | None = None  # 예: "empty", "error" — 기획서 문구가 어느 상태에서 보이는지 판정에 씀
     viewports: list[str] | None = None  # None이면 프로젝트 전체 viewport
     spec_refs: list[str] = Field(default_factory=list)  # 이 화면에서 검증할 기획서 절·문구 위치
+    # 연결된 절의 따옴표 문구 중 이 화면(상태)에서 보여야 하는 것만 고를 때. 비우면 절의 문구 전부.
+    # 기획서에 없는 문구를 적으면 NOT_APPLICABLE로 알려 줌(기획서 밖 기대값을 만들지 않음).
+    spec_quotes: list[str] = Field(default_factory=list)
     figma: FigmaRef | None = None
-    scenario: Path | None = None  # 사용자 정의 Playwright 시나리오(Phase 1-2)
+    steps: list[Step] = Field(default_factory=list)  # 화면 상태 준비 단계(url 접속 후 순서대로)
+    scenario: Path | None = None  # Python 시나리오 파일 — 안전 규칙을 강제할 수 없어 미지원(SKIPPED), steps 사용
 
 
 class Tolerances(_Strict):
@@ -164,6 +214,11 @@ class ProjectConfig(_Strict):
             for name in s.viewports or []:
                 if name not in vp_names:
                     raise ValueError(f"화면 {s.id!r}의 viewport {name!r}가 viewports에 없습니다")
+            for st in s.steps:
+                if st.action == "goto" and urlparse(st.url).hostname and                         not _host_allowed(urlparse(st.url).hostname, self.safety.allowed_domains):
+                    raise ValueError(f"화면 {s.id!r}의 goto 단계 URL이 허용 도메인 밖입니다: {st.url}")
+                if st.allow_state_change and self.safety.read_only:
+                    raise ValueError(f"화면 {s.id!r}: allow_state_change는 safety.read_only=false일 때만 쓸 수 있습니다")
             url_host = urlparse(s.url).hostname
             if url_host and not _host_allowed(url_host, self.safety.allowed_domains):
                 raise ValueError(f"화면 {s.id!r}의 URL 도메인 {url_host!r}이 허용 도메인 밖입니다")

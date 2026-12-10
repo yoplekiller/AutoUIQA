@@ -75,6 +75,14 @@ class NetworkIssue(BaseModel):
     detail: str | None = None
 
 
+class StepLog(BaseModel):
+    index: int
+    action: str
+    target: str
+    status: Literal["OK", "FAILED", "BLOCKED"]
+    detail: str | None = None
+
+
 class ViewportInfo(BaseModel):
     name: str
     width: int
@@ -106,6 +114,7 @@ class Capture(BaseModel):
     lang: str | None = None
     document: DocumentMetrics | None = None
     elements: list[Element] = Field(default_factory=list)
+    steps: list[StepLog] = Field(default_factory=list)  # 상태 준비 단계 실행 기록
     console: list[ConsoleMessage] = Field(default_factory=list)
     page_errors: list[str] = Field(default_factory=list)
     network: list[NetworkIssue] = Field(default_factory=list)

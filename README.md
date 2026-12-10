@@ -3,7 +3,7 @@
 기획서·Figma 디자인·실제 화면을 비교해 텍스트·UI 결함을 **규칙 기반으로** 찾는 Python CLI를 목표로 합니다.
 단순 스크린샷 비교가 아니라, 결과마다 기획서·디자인·검증 규칙 근거를 남기는 것이 목적입니다.
 
-> **현재 상태 (2026-12-10): Phase 1 — 설정 검증, 화면 수집, 규칙 검사, 증빙 이미지·HTML 리포트까지.** 로그인·여러 단계 화면(시나리오)과 Figma 비교는 아직 없습니다.
+> **현재 상태 (2026-12-10): Phase 1 — 설정 검증, 화면 수집, 규칙 검사, 증빙 이미지·HTML 리포트까지.** 화면 상태는 설정의 단계(steps)로 만듭니다. Figma 비교는 아직 없습니다.
 > 탐지율·공수 절감 효과는 측정 전입니다. 설계: [docs/DESIGN.md](docs/DESIGN.md)
 
 ## 지금 되는 것
@@ -23,6 +23,21 @@ AI는 `enabled`와 `send_external`을 둘 다 켜야 사용(기본 꺼짐).
 기획서 문구(따옴표 문구만), 텍스트 잘림, 가로 스크롤·화면 이탈, 모바일 viewport, 깨진 문자, 이미지 로드·비율·alt, JS·네트워크 오류.
 확실할 때만 FAIL, 의도일 수 있으면 REVIEW_REQUIRED, 판단 재료가 없으면 NOT_APPLICABLE. 같은 결함은 브라우저·화면 크기가 달라도 한 묶음.
 측정은 아직 작습니다 — 결함을 넣은 고정 페이지 7종 검출, 자체 앱 3개 첫 화면 18건에서 FAIL 0(상세 docs/changes/2026-12-10_phase1-3-checks.md).
+
+화면 상태 준비(steps) 예 — 사람이 적은 단계만 실행하고, 결제·삭제·로그아웃 같은 단어가 있는 대상은 누르지 않습니다(읽기 전용이면 POST 등도 차단):
+```yaml
+screens:
+  - id: dup-error
+    name: 중복 이름 오류
+    url: /
+    spec_refs: ["3. 입력값 유효성 규칙"]
+    spec_quotes: ["이미 등록된 이름이에요."]   # 이 상태에서 보여야 하는 기획서 문구만
+    steps:
+      - {action: fill, role: textbox, value: 재민}
+      - {action: click, role: button, name: 추가}
+      - {action: fill, role: textbox, value: " 재민"}
+      - {action: click, role: button, name: 추가}
+```
 
 결과: `report.html`(결함 묶음·증빙 이미지·검사 범위표), `defects.json`, `checks.json`. 증빙 이미지는 원본 스크린샷을 수정하지 않고 별도 파일로 만듭니다.
 

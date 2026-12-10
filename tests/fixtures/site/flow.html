@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>상태 화면</title></head>
+<body>
+  <h1 id="title">참여자 등록</h1>
+  <label for="name">참여자 이름</label><input id="name" placeholder="ex)재민">
+  <button data-testid="add">추가</button>
+  <ul id="list"></ul>
+  <p id="empty">아직 등록된 참여자가 없어요.</p>
+  <button data-testid="next" disabled>다음</button>
+  <button data-testid="pay">결제하기</button>
+  <button data-testid="dup1">중복</button><button data-testid="dup2">중복</button>
+  <button data-testid="save">저장</button>
+  <p id="save-result"></p>
+  <script>
+    const saved = JSON.parse(localStorage.getItem("people") || "[]");
+    const list = document.getElementById("list");
+    const render = () => {
+      list.innerHTML = "";
+      saved.forEach((n) => { const li = document.createElement("li"); li.textContent = n; list.appendChild(li); });
+      document.getElementById("empty").style.display = saved.length ? "none" : "";
+      document.querySelector("[data-testid=next]").disabled = saved.length < 2;
+    };
+    document.querySelector("[data-testid=add]").onclick = () => {
+      const v = document.getElementById("name").value.trim();
+      if (v) { saved.push(v); document.getElementById("name").value = ""; render(); }
+    };
+    document.querySelector("[data-testid=pay]").onclick = () => { document.body.dataset.paid = "yes"; };
+    document.querySelector("[data-testid=save]").onclick = () => {
+      fetch("/api/save", { method: "POST", body: "x" })
+        .then(() => { document.getElementById("save-result").textContent = "저장됨"; })
+        .catch(() => { document.getElementById("save-result").textContent = "저장 요청 막힘"; });
+    };
+    render();
+  </script>
+</body>
+</html>

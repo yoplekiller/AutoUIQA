@@ -21,7 +21,7 @@ from autouiqa import __version__
 from autouiqa.config import load_config
 
 SAMPLE_CONFIG = """\
-# AutoUI QA 프로젝트 설정 예시 — 값은 바꿔서 쓰세요. 비밀번호·토큰은 여기에 쓰지 말고 환경변수 이름만.
+# AutoUI QA 프로젝트 설정 예시 — 값은 바꿔서 쓰세요. 비밀번호·토큰은 여기에 쓰지 말고 환경변수 이름만(value_env).
 name: sample
 base_url: http://localhost:5173
 browsers: [chromium]
@@ -34,6 +34,12 @@ screens:
     name: 홈
     url: /
     spec_refs: ["2. 화면 흐름"]
+  # - id: empty-error            # 상태가 필요한 화면은 steps로 (결제·삭제 등 상태 변경 버튼은 자동 차단)
+  #   name: 빈 이름 오류
+  #   url: /
+  #   spec_quotes: ["이름을 입력해주세요."]
+  #   steps:
+  #     - {action: click, role: button, name: 추가}
 masks:
   - {selector: "[data-testid=current-time]", reason: 현재 시간}
 dictionary: [오늘뭐입지]

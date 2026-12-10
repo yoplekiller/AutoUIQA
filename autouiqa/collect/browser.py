@@ -4,7 +4,9 @@
 콘솔 오류·페이지 오류·네트워크 실패를 runs/<run_id>/ 아래에 저장한다.
 
 - 허용 도메인 밖 요청은 route에서 abort하고 "blocked"로 기록한다.
-- 사용자 시나리오(screen.scenario)는 아직 미지원 → 그 화면은 SKIPPED(상태가 다른 화면을 찍어 비교하는 오판 방지).
+- 화면 상태는 설정의 steps(선언형 단계)로 준비. 실패·차단되면 그 화면은 판정하지 않는다(FAILED/BLOCKED).
+- Python 시나리오 파일(screen.scenario)은 안전 규칙을 강제할 수 없어 미지원 → SKIPPED.
+- read_only면 허용 도메인 안이라도 GET/HEAD/OPTIONS 외 요청(POST·PUT·DELETE 등)은 막고 기록한다.
 - 결과에는 항상 emulated=True — Playwright WebKit·모바일 에뮬레이션은 실제 Safari·실기기가 아니다.
 """
 
@@ -17,11 +19,13 @@ from pathlib import Path
 
 from autouiqa import __version__
 from autouiqa.collect.safety import host_allowed, mask_sensitive
+from autouiqa.collect.steps import StepError, run_steps
 from autouiqa.config import ProjectConfig, Screen, Viewport
 from autouiqa.models import Capture, ConsoleMessage, NetworkIssue, RunManifest, ViewportInfo
 
 DOM_EXTRACT_JS = (Path(__file__).parent / "dom_extract.js").read_text(encoding="utf-8")
 NAV_TIMEOUT_MS = 30_000
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SETTLE_MS = 300  # networkidle 뒤 폰트·이미지 디코딩 여유
 
 
@@ -45,12 +49,16 @@ def _base_capture(config: ProjectConfig, screen: Screen, browser: str, vp: Viewp
                 viewport=_vp_info(vp, browser), **kw)
 
 
+def _partial_logs(err: StepError, screen: Screen):
+    return getattr(err, "logs", [])  # 실패한 단계까지의 기록
+
+
 def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: Screen, vp: Viewport,
                  out_dir: Path) -> Capture:
     started, t0 = _now(), time.perf_counter()
     if screen.scenario:
         return Capture(**_base_capture(config, screen, browser_name, vp, status="SKIPPED",
-                                       reason="사용자 시나리오는 아직 미지원(Phase 1-2 이후)",
+                                       reason="Python 시나리오 파일은 미지원(안전 규칙 강제 불가) — steps로 적어 주세요",
                                        started_at=started, duration_sec=0.0))
 
     ctx_args = {"viewport": {"width": vp.width, "height": vp.height}, "device_scale_factor": vp.device_scale_factor}
@@ -71,12 +79,16 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
 
         def _route(route):
             req = route.request
-            if host_allowed(req.url, allowed):
-                route.continue_()
-            else:
+            if not host_allowed(req.url, allowed):
                 network.append(NetworkIssue(url=mask_sensitive(req.url), kind="blocked",
                                             resource_type=req.resource_type, detail="허용 도메인 밖"))
                 route.abort()
+            elif config.safety.read_only and req.method not in SAFE_METHODS:
+                network.append(NetworkIssue(url=mask_sensitive(req.url), kind="blocked",
+                                            resource_type=req.resource_type, detail=f"읽기 전용: {req.method} 차단"))
+                route.abort()
+            else:
+                route.continue_()
 
         page.route("**/*", _route)
         page.on("console", lambda m: console.append(ConsoleMessage(
@@ -106,6 +118,17 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
                                            page_errors=page_errors, network=network,
                                            started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
 
+        step_logs = []
+        if screen.steps:
+            try:
+                step_logs = run_steps(page, screen.steps, config, config.base_url)
+                page.wait_for_timeout(SETTLE_MS)
+            except StepError as e:
+                return Capture(**_base_capture(config, screen, browser_name, vp, status=e.status,
+                                               reason=f"상태 준비 단계 {'차단' if e.status == 'BLOCKED' else '실패'}: {e}",
+                                               browser_version=browser_obj.version, steps=_partial_logs(e, screen),
+                                               console=console, page_errors=page_errors, network=network,
+                                               started_at=started, duration_sec=round(time.perf_counter() - t0, 2)))
         dom = page.evaluate(DOM_EXTRACT_JS)
         shot_rel = Path(screen.id) / f"{browser_name}_{vp.name}.png"
         shot_abs = out_dir / shot_rel
@@ -128,7 +151,7 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
             browser_version=browser_obj.version, screenshot=shot_rel.as_posix(),
             masked_selectors=[m.selector for m in masks], masked_regions=masked_regions,
             screenshot_sha256=_sha256(shot_abs), title=dom["title"], lang=dom["lang"],
-            document=dom["document"], elements=dom["elements"], console=console,
+            document=dom["document"], elements=dom["elements"], steps=step_logs, console=console,
             page_errors=page_errors, network=network,
             started_at=started, duration_sec=round(time.perf_counter() - t0, 2),
         ))

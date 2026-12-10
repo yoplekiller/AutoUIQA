@@ -126,3 +126,26 @@ def test_cli_validate_reports_errors(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "설정 검증 실패" in out and "base_url" in out
     assert main(["validate", str(tmp_path / "none.yaml")]) == 2
+
+
+def test_step_validation():
+    ok = _cfg(screens=[{"id": "a", "name": "1", "url": "/", "steps": [
+        {"action": "click", "role": "button", "name": "추가"}, {"action": "fill", "selector": "#n", "value_env": "QA_USER"}]}])
+    assert len(ok.screens[0].steps) == 2
+    bad_steps = [
+        {"action": "click"},  # 대상 없음
+        {"action": "click", "selector": "#a", "text": "a"},  # 대상 둘
+        {"action": "fill", "selector": "#a"},  # 값 없음
+        {"action": "fill", "selector": "#a", "value": "x", "value_env": "X"},
+        {"action": "fill", "selector": "#a", "value_env": "not valid"},
+        {"action": "wait", "ms": 60000},
+        {"action": "goto"},
+        {"action": "goto", "url": "https://real-shop.com/cart"},  # 허용 도메인 밖
+        {"action": "click", "text": "결제", "allow_state_change": True},  # read_only=true에서 허용 불가
+        {"action": "hover", "selector": "#a"},  # 모르는 동작
+    ]
+    for st in bad_steps:
+        with pytest.raises(ValidationError):
+            _cfg(screens=[{"id": "a", "name": "1", "url": "/", "steps": [st]}])
+    assert _cfg(safety={"read_only": False}, screens=[{"id": "a", "name": "1", "url": "/", "steps": [
+        {"action": "click", "text": "결제", "allow_state_change": True}]}])

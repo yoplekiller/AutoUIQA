@@ -148,7 +148,7 @@ def test_mobile_viewport_recorded_as_emulation(chromium_run):
 def test_scenario_screen_is_skipped_not_faked(chromium_run):
     _, out_dir, _ = chromium_run
     cap = _cap(out_dir, "flow/chromium_desktop.json")
-    assert cap.status == "SKIPPED" and "시나리오" in cap.reason and cap.screenshot is None
+    assert cap.status == "SKIPPED" and "steps" in cap.reason and cap.screenshot is None
 
 
 def test_existing_run_is_not_overwritten(chromium_run, site_url):
@@ -195,3 +195,74 @@ def test_check_and_report_on_real_capture(chromium_run, site_url):
     assert len(trunc.occurrences) == 2 and all(o.evidence_image for o in trunc.occurrences)
     assert before == {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in out_dir.glob("home/*.png")}
     assert html_path.exists() and (out_dir / "defects.json").exists()
+
+
+# ── 상태 준비 단계(steps) ──
+def _flow_config(base_url, steps, **safety):
+    return ProjectConfig.model_validate({
+        "name": "flow", "base_url": base_url,
+        "viewports": [{"name": "desktop", "width": 1280, "height": 800}],
+        "safety": safety or {},
+        "screens": [{"id": "s", "name": "상태", "url": "/flow.html", "steps": steps}],
+    })
+
+
+def _run_flow(site_url, tmp_path, steps, **safety):
+    if not _can_launch("chromium"):
+        pytest.skip("chromium 미설치")
+    from autouiqa.collect.browser import collect, load_capture
+    out_dir, _ = collect(_flow_config(site_url, steps, **safety), tmp_path, run_id="f")
+    return load_capture(out_dir / "s/chromium_desktop.json")
+
+
+def test_steps_build_state_before_capture(site_url, tmp_path):
+    cap = _run_flow(site_url, tmp_path, [
+        {"action": "fill", "selector": "#name", "value": "재민"},
+        {"action": "click", "testid": "add"},
+        {"action": "fill", "role": "textbox", "name": "참여자 이름", "value": "민수"},
+        {"action": "click", "role": "button", "name": "추가"},
+        {"action": "wait_for", "text": "민수"},
+    ])
+    assert cap.status == "OK" and [s.status for s in cap.steps] == ["OK"] * 5
+    texts = [e.text for e in cap.elements if e.visible]
+    assert "재민" in texts and "민수" in texts and "아직 등록된 참여자가 없어요." not in texts
+    assert next(e for e in cap.elements if e.testid == "next").form.disabled is False
+    assert cap.steps[0].detail == "입력 2자"
+    assert not any("재민" in (st.detail or "") + st.target for st in cap.steps)  # 입력값은 단계 기록에 안 남김
+
+
+def test_local_storage_and_reload(site_url, tmp_path):
+    cap = _run_flow(site_url, tmp_path, [
+        {"action": "local_storage", "items": {"people": '["가","나","다"]'}},
+        {"action": "reload"},
+    ])
+    assert cap.status == "OK" and [e.text for e in cap.elements if e.tag == "li"] == ["가", "나", "다"]
+
+
+def test_blocked_word_click_is_refused(site_url, tmp_path):
+    cap = _run_flow(site_url, tmp_path, [{"action": "click", "testid": "pay"}])
+    assert cap.status == "BLOCKED" and "결제" in cap.reason and cap.screenshot is None and not cap.elements
+    assert cap.steps[-1].status == "BLOCKED"
+
+
+def test_ambiguous_or_missing_target_fails(site_url, tmp_path):
+    cap = _run_flow(site_url, tmp_path, [{"action": "click", "text": "중복"}])
+    assert cap.status == "FAILED" and "2개" in cap.reason
+    cap = _run_flow(site_url, tmp_path / "b", [{"action": "click", "testid": "nope"}])
+    assert cap.status == "FAILED" and "찾지 못함" in cap.reason
+
+
+def test_read_only_blocks_post_requests(site_url, tmp_path):
+    cap = _run_flow(site_url, tmp_path, [{"action": "click", "testid": "save"}, {"action": "wait_for", "selector": "#save-result:not(:empty)"}])
+    assert cap.status == "OK"
+    assert any(n.kind == "blocked" and "POST" in (n.detail or "") for n in cap.network)
+    assert any(e.text == "저장 요청 막힘" for e in cap.elements)
+
+
+def test_env_value_missing_is_blocked(site_url, tmp_path, monkeypatch):
+    monkeypatch.delenv("AUQ_TEST_PW", raising=False)
+    cap = _run_flow(site_url, tmp_path, [{"action": "fill", "selector": "#name", "value_env": "AUQ_TEST_PW"}])
+    assert cap.status == "BLOCKED" and "AUQ_TEST_PW" in cap.reason
+    monkeypatch.setenv("AUQ_TEST_PW", "s3cr3t-value")
+    cap = _run_flow(site_url, tmp_path / "b", [{"action": "fill", "selector": "#name", "value_env": "AUQ_TEST_PW"}])
+    assert cap.status == "OK" and "s3cr3t" not in cap.model_dump_json()

@@ -271,3 +271,11 @@ def test_placeholder_only_quote_is_not_checked(tmp_path):
     f = tmp_path / "s.md"
     f.write_text('## 2. 화면 흐름\n- 확인 다이얼로그 `"{이름}"님을 삭제할까요?`\n', encoding="utf-8")
     assert extract_quotes([f], ["화면 흐름"])[0] == []
+
+
+def test_spec_quotes_selects_state_specific_quotes(tmp_path):
+    screens = [{"id": "home", "name": "홈", "url": "/", "spec_refs": ["3. 참여자 입력"],
+                "spec_quotes": ["이미 있는 이름이에요", "기획서에 없는 문구"]}]
+    cfg = _cfg(tmp_path, SPEC, screens=screens)
+    rs = _by(check_capture(_cap([_el(0, "이미 있는 이름이에요")]), cfg, "c"), "SPEC-TEXT")
+    assert sorted((r.expected or "", r.status) for r in rs) == [("", "NOT_APPLICABLE"), ("이미 있는 이름이에요", "PASS")]
