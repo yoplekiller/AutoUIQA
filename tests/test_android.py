@@ -105,3 +105,41 @@ def test_screen_changing_between_dumps_is_retried_then_blocked():
     moving = iter(f"<x{i}/>" for i in range(10))
     xml, png, note = stable_snapshot(lambda: next(moving), lambda: b"png", tries=3, wait=0)
     assert note and "계속 바뀜" in note
+
+
+def test_dump_idle_error_is_retried_then_reported_clearly():
+    # 2026-12-11 실기기: 컬리 '리빙' 화면 자동재생 배너 → uiautomator가 "could not get idle state"를 출력하고
+    # 파일을 안 만듦 → 예전엔 빈 내용을 읽어 "XML syntax error"라는 엉뚱한 메시지로 중단됨
+    from autouiqa.collect.android import dump_hierarchy
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        if args[:2] == ("shell", "uiautomator"):
+            return "ERROR: could not get idle state.\n"
+        if args[0] == "exec-out":
+            raise AssertionError("dump 실패 후 파일을 읽으면 안 됨")
+        return ""
+    with pytest.raises(AndroidError, match="움직"):
+        dump_hierarchy(fake, tries=3, wait=0)
+    assert sum(1 for a in calls if a[:2] == ("shell", "uiautomator")) == 3
+
+    ok = iter(["ERROR: could not get idle state.\n", "UI hierchary dumped to: /sdcard/autouiqa_dump.xml\n"])
+
+    def flaky(*args):
+        if args[:2] == ("shell", "uiautomator"):
+            return next(ok)
+        return XML if args[0] == "exec-out" else ""
+    assert dump_hierarchy(flaky, tries=3, wait=0) == XML  # 한 번 실패 후 성공하면 그대로 사용
+
+
+def test_lock_screen_or_other_app_is_blocked_not_checked():
+    # 2026-12-11 실기기: 수집 중 화면이 꺼져 잠금(충전 완료) 화면이 status OK로 들어옴 — 앱 화면이 아닌데 검사됨
+    from autouiqa.collect.android import foreign_window_reason
+    assert "잠금" in foreign_window_reason("com.android.systemui", None)
+    assert "com.other" in foreign_window_reason("com.other", "com.dbs.kurly.m2")
+    assert foreign_window_reason("com.dbs.kurly.m2", "com.dbs.kurly.m2") is None
+    assert foreign_window_reason("com.example.app", None) is None  # 설정에 앱 지정 없으면 시스템 화면만 막음
+    cfg = ProjectConfig.model_validate({"name": "a", "base_url": "https://a.com", "android_package": "com.dbs.kurly.m2",
+                                        "screens": [{"id": "h", "name": "홈", "url": "/"}]})
+    assert cfg.android_package == "com.dbs.kurly.m2"

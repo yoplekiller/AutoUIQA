@@ -115,12 +115,16 @@ def overlay_reason(xml_text: str, width_px: int, height_px: int) -> str | None:
             "— 도구는 누르지 않으니 사람이 닫고 다시 수집")
 
 
-def _adb(adb: str, serial: str | None, *args, binary: bool = False, timeout: int = 30):
+def _adb(adb: str, serial: str | None, *args, binary: bool = False, timeout: int = 30, with_stderr: bool = False):
     cmd = [adb] + (["-s", serial] if serial else []) + list(args)
     r = subprocess.run(cmd, capture_output=True, timeout=timeout)
     if r.returncode != 0:
         raise AndroidError(f"adb {' '.join(args[:2])} 실패: {r.stderr.decode(errors='replace').strip()[:200]}")
-    return r.stdout if binary else r.stdout.decode("utf-8", errors="replace")
+    if binary:
+        return r.stdout
+    out = r.stdout.decode("utf-8", errors="replace")
+    # uiautomator dump는 실패 문구를 stderr로 내고 종료코드 0(2026-12-11 실기기) → 필요할 때 함께 봄
+    return out + r.stderr.decode("utf-8", errors="replace") if with_stderr else out
 
 
 def device_info(adb: str, serial: str | None) -> dict:
@@ -153,22 +157,55 @@ def stable_snapshot(fetch_xml, fetch_png, tries: int = 3, wait: float = 2.0):
     return xml, png, f"화면이 계속 바뀜({tries}번 확인) — 스크린샷과 요소 정보가 같은 순간이 아닐 수 있어 수집 안 함, 화면이 멈춘 뒤 다시"
 
 
+SYSTEM_PACKAGES = {"com.android.systemui": "잠금화면·알림창 등 시스템 화면"}
+
+
+def foreign_window_reason(pkg: str | None, expected: str | None) -> str | None:
+    """찍힌 화면이 검사할 앱이 아니면 이유. 2026-12-11 실기기: 수집 중 화면이 꺼져 잠금(충전 완료) 화면이 OK로 들어옴."""
+    if pkg in SYSTEM_PACKAGES:
+        return f"{SYSTEM_PACKAGES[pkg]}({pkg})이 찍힘 — 화면을 켜고 앱을 띄운 뒤 다시 수집"
+    if expected and pkg != expected:
+        return f"설정의 앱({expected})이 아닌 {pkg or '알 수 없는 앱'} 화면이 찍힘 — 앱을 띄운 뒤 다시 수집"
+    return None
+
+
+DUMP_PATH = "/sdcard/autouiqa_dump.xml"
+
+
+def dump_hierarchy(run, tries: int = 3, wait: float = 1.0) -> str:
+    """uiautomator dump → 파일 읽기. run(*adb_args) -> str.
+    2026-12-11 실기기: 자동재생 배너가 도는 화면은 dump가 "ERROR: could not get idle state."만 출력하고
+    파일을 안 만듦(종료코드 0) → 그대로 읽으면 빈 내용/이전 파일. 실패 문구를 보고 다시, 끝내 안 되면 이유를 알려 중단."""
+    last = ""
+    for i in range(tries):
+        out = run("shell", "uiautomator", "dump", DUMP_PATH)
+        if "dumped to" in out and "ERROR" not in out:
+            try:
+                return run("exec-out", "cat", DUMP_PATH)
+            finally:
+                run("shell", "rm", "-f", DUMP_PATH)
+        last = out.strip()
+        if i + 1 < tries:
+            time.sleep(wait)
+    if "idle" in last:
+        raise AndroidError(f"화면이 계속 움직여 UI 계층을 못 받음({tries}번 시도: {last}) — 자동재생 배너·영상 등을 "
+                           "사람이 일시정지하거나 멈춘 화면에서 다시(도구는 누르지 않음)")
+    raise AndroidError(f"UI 계층 dump 실패({tries}번 시도): {last[:200]}")
+
+
 def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, serial: str | None = None,
-                    state: str | None = None) -> Capture:
+                    state: str | None = None, expected_package: str | None = None) -> Capture:
     started, t0 = datetime.now().astimezone().isoformat(timespec="seconds"), time.perf_counter()
     info = device_info(adb, serial)
     def fetch_xml():
-        _adb(adb, serial, "shell", "uiautomator", "dump", "/sdcard/autouiqa_dump.xml", timeout=60)
-        x = _adb(adb, serial, "exec-out", "cat", "/sdcard/autouiqa_dump.xml")
-        _adb(adb, serial, "shell", "rm", "-f", "/sdcard/autouiqa_dump.xml")
-        return x
+        return dump_hierarchy(lambda *a: _adb(adb, serial, *a, timeout=60, with_stderr=a[:2] == ("shell", "uiautomator")))
 
     xml_text, png, unstable = stable_snapshot(
         fetch_xml, lambda: _adb(adb, serial, "exec-out", "screencap", "-p", binary=True))
     if not png.startswith(b"\x89PNG"):
         raise AndroidError("스크린샷이 PNG가 아님(기기 잠금·보안 화면일 수 있음)")
     pkg = re.search(r'package="([^"]+)"', xml_text)
-    blocked = unstable or overlay_reason(xml_text, info["width_px"], info["height_px"])
+    blocked = unstable or foreign_window_reason(pkg.group(1) if pkg else None, expected_package) or overlay_reason(xml_text, info["width_px"], info["height_px"])
     elements = [] if blocked else parse_hierarchy(xml_text, info["density"], screen_h_px=info["height_px"])
 
     shot_rel = Path(screen_id) / "android_device.png"
@@ -228,7 +265,8 @@ def collect_android(config, screen_id: str, out_root: Path, run_dir: Path | None
     rel = f"{screen_id}/android_device.json"
     if rel in manifest.captures:
         raise AndroidError(f"이 실행에 이미 '{screen_id}' 화면이 있음 — 새 실행으로 수집")
-    cap = capture_android(adb, screen.id, screen.name, run_dir, serial=serial, state=screen.state)
+    cap = capture_android(adb, screen.id, screen.name, run_dir, serial=serial, state=screen.state,
+                          expected_package=config.android_package)
     (run_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
     manifest.captures.append(rel)
     manifest.counts[cap.status] = manifest.counts.get(cap.status, 0) + 1
