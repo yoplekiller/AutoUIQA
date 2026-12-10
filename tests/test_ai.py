@@ -106,3 +106,51 @@ def test_bad_answer_becomes_unsure():
     assert parse_answer('{"verdict": "FAIL"}').verdict == "unsure"  # 약속 밖 값
     assert parse_answer('```json\n{"verdict": "likely_intended", "reason": "장식"}\n```').verdict == "likely_intended"
     assert mock_provider("p", b"img").verdict == "unsure"
+
+
+def test_design_pair_sent_when_screen_has_figma_image(run, tmp_path):
+    snap_dir = tmp_path / "design"
+    snap_dir.mkdir()
+    Image.fromarray(np.full((800, 1280, 3), 200, dtype=np.uint8)).save(snap_dir / "f.png")
+    (snap_dir / "snap.json").write_text(json.dumps({"source": "figma-mcp", "created_at": "t", "frames": [
+        {"file_key": "k" * 22, "node_id": "1:2", "name": "홈", "width": 1280, "height": 800, "image": "f.png",
+         "nodes": [{"id": f"9:{i}", "name": "t", "type": "TEXT", "path": "", "x": 10, "y": 200 + 40 * i, "width": 100,
+                    "height": 20, "text": f"연속  공백 {i}"} for i in range(3)]}]}),
+        encoding="utf-8")
+    cfg = ProjectConfig.model_validate({
+        "name": "t", "base_url": "http://127.0.0.1:8000",
+        "viewports": [{"name": "d", "width": 1280, "height": 800}],
+        "screens": [{"id": "home", "name": "홈", "url": "/", "figma": {"file_key": "k" * 22, "node_id": "1:2"}}],
+        "sources": {"design_snapshot": str(snap_dir / "snap.json")},
+        "checks": {"disabled": ["A11Y", "RESPONSIVE", "VISUAL"]},
+        "ai": {"enabled": True, "provider": "mock"}})
+    seen = []
+
+    def spy(prompt, png):
+        seen.append((prompt, Image.open(__import__("io").BytesIO(png)).size))
+        return mock_provider(prompt, png)
+
+    usage = run_ai_review(cfg, run, provider=spy, checks=["TEXT-DOUBLE-SPACE"])
+    assert usage["with_design"] == 3
+    assert all("Figma 시안" in p for p, _ in seen)
+    w, h = seen[0][1]
+    assert w > h  # 시안 | 실제 가로로 두 장
+
+
+def test_design_pair_skipped_when_no_matching_layer(run, tmp_path):
+    snap_dir = tmp_path / "d2"
+    snap_dir.mkdir()
+    Image.fromarray(np.full((800, 1280, 3), 200, dtype=np.uint8)).save(snap_dir / "f.png")
+    (snap_dir / "snap.json").write_text(json.dumps({"source": "figma-mcp", "created_at": "t", "frames": [
+        {"file_key": "k" * 22, "node_id": "1:2", "name": "홈", "width": 1280, "height": 800, "nodes": [], "image": "f.png"}]}),
+        encoding="utf-8")
+    cfg = ProjectConfig.model_validate({
+        "name": "t", "base_url": "http://127.0.0.1:8000", "viewports": [{"name": "d", "width": 1280, "height": 800}],
+        "screens": [{"id": "home", "name": "홈", "url": "/", "figma": {"file_key": "k" * 22, "node_id": "1:2"}}],
+        "sources": {"design_snapshot": str(snap_dir / "snap.json")}, "checks": {"disabled": ["A11Y", "RESPONSIVE", "VISUAL"]},
+        "ai": {"enabled": True, "provider": "mock"}})
+    assert run_ai_review(cfg, run).get("with_design", 0) == 0  # 엉뚱한 곳을 시안이라고 보내지 않음
+
+
+def test_check_filter_limits_targets(run):
+    assert plan(_cfg(enabled=True, provider="mock"), _report(run), ["VISUAL-DIFF"])["targets"] == 0

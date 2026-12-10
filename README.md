@@ -74,6 +74,7 @@ python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각> --dry-run 
 python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각>             # ai.enabled + send_external 필요
 ```
 2026-12-10 첫 실제 호출(gemini-3.8-flash, 자체 앱, 8회, 토큰 기준 13.6원): **판정 보조로는 아직 쓸모가 작습니다.** 일부러 바꾼 글자 색(실제 결함) 5건 중 "결함 가능성 높음" 0건 — 변화는 정확히 설명했지만 4건 "판단 어려움", 1건 "의도된 것"(틀림). 같은 종류의 명도 대비 항목 두 개에 반대 의견을 냈고, 이미지에 없는 근거("디자인 시스템 규격에 맞춰")를 쓴 경우도 있었습니다. 표본이 작아 일반화는 못 하며, 상세는 docs/changes/2026-12-10_ai-first-real-run.md.
+Figma 스냅샷에 프레임 이미지(`image`)가 있으면 "시안 | 실제"를 나란히 보냅니다. 자체 앱(먹은만큼) 시안으로 해 보니 시안이 실제 앱과 많이 달라 AI가 그 차이에 끌려가 색 변화를 놓쳤습니다(2건, docs/changes/2026-12-11_ai-design-pair.md) — 시안이 최신일 때만 의미가 있습니다.
 
 Android(Phase 6): adb로 연결된 기기·에뮬레이터에 **지금 떠 있는 화면**의 스크린샷과 UI 계층(uiautomator)을 받아 웹과 같은 형식으로 바꾸고, 기존 검사(기획서 문구·깨진 문자·터치 영역·시각 회귀 등)를 그대로 돌립니다. 화면을 누르거나 입력하지 않습니다 — 화면 이동은 사람이 하거나 기존 Appium 시나리오로.
 ```powershell
@@ -93,4 +94,4 @@ python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 
 ## 계획
 Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱. 전부 1차 구현됨.
-남은 것: Figma 실제 파일 연결(토큰 필요), AI 의견 정확도 측정(표본 확대)·요청 문구 개선, Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).
+남은 것: Figma 시안 최신화(지금 자체 앱 시안은 실제 앱과 달라 기준으로 못 씀 — MCP로 연결은 확인), AI 의견 정확도 측정(표본 확대)·요청 문구 개선, Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).
