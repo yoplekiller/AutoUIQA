@@ -171,6 +171,7 @@ class Sources(_Strict):
 class Checks(_Strict):
     # 정상 화면에서 오탐이 나는 규칙은 여기서 끈다(설계: 벤치마크에서 FAIL 나는 규칙은 기본 끔)
     disabled: list[str] = Field(default_factory=list)
+    axe_disabled_rules: list[str] = Field(default_factory=list)  # 끌 axe 규칙 id(예: color-contrast) — 끈 이유는 설정 주석에
 
 
 class ProjectConfig(_Strict):

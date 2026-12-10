@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>접근성 검사 픽스처</title>
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 16px; color: #222; background: #fff; }
+  .faint { color: #c8c8c8; }          /* 결함: 흰 배경 대비 부족 */
+  .icon { width: 44px; height: 44px; }
+</style>
+</head>
+<body>
+  <main>
+    <h1>접근성 검사</h1>
+    <p>정상 문단 — 대비 충분.</p>
+    <p class="faint">흐린 안내 문구</p>
+    <button class="icon"><svg width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="8"/></svg></button>
+    <input type="text" placeholder="">
+    <a href="#x"><svg width="20" height="20" aria-hidden="true"><rect width="20" height="20"/></svg></a>
+    <label for="ok">이름</label><input id="ok" type="text">
+    <button>정상 버튼</button>
+  </main>
+</body>
+</html>

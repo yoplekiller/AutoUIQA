@@ -55,6 +55,31 @@ class Element(BaseModel):
     inline_in_text: bool = False  # 문장 속 링크·버튼(터치 영역 예외)
 
 
+class AxeNode(BaseModel):
+    target: str  # CSS 선택자(iframe 안이면 " >>> "로 이음)
+    html: str = ""  # 마스킹·200자
+    summary: str | None = None  # axe가 적은 실패 이유(한국어)
+    bbox: BBox | None = None
+
+
+class AxeRule(BaseModel):
+    id: str
+    impact: str | None = None  # minor / moderate / serious / critical
+    help: str
+    help_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    total_nodes: int = 0
+    nodes: list[AxeNode] = Field(default_factory=list)
+
+
+class AxeResult(BaseModel):
+    """axe-core 결과(Phase 3-3). error가 있으면 실행 못 한 것."""
+    version: str | None = None
+    violations: list[AxeRule] = Field(default_factory=list)
+    incomplete: list[AxeRule] = Field(default_factory=list)  # axe도 확정 못 한 항목
+    error: str | None = None
+
+
 class DocumentMetrics(BaseModel):
     scroll_width: float
     scroll_height: float
@@ -123,6 +148,7 @@ class Capture(BaseModel):
     network: list[NetworkIssue] = Field(default_factory=list)
     started_at: str
     duration_sec: float
+    axe: AxeResult | None = None  # 접근성 자동 검사 결과(꺼져 있으면 없음)
     shared_from: str | None = None  # 같은 페이지를 먼저 수집한 capture(상대 경로) — 페이지 단위 검사는 그쪽에서만
 
 

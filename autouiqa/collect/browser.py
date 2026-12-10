@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from autouiqa import __version__
+from autouiqa.collect.axe import run_axe
 from autouiqa.collect.safety import host_allowed, mask_sensitive
 from autouiqa.collect.steps import StepError, run_steps
 from autouiqa.config import ProjectConfig, Screen, Viewport
@@ -144,6 +145,8 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
                     masked_regions.append({"x": b["x"] + sx, "y": b["y"] + sy, "width": b["width"], "height": b["height"]})
         page.screenshot(path=str(shot_abs), full_page=True, animations="disabled", caret="hide",
                         mask=[page.locator(m.selector) for m in masks], mask_color="#FF00FF")
+        # 접근성 검사는 스크린샷·DOM 수집 뒤(axe가 페이지에 스크립트를 더해도 증빙엔 영향 없음)
+        axe = None if {"A11Y", "A11Y-AXE"} & set(config.checks.disabled) else run_axe(page, [m.selector for m in masks])
 
         return Capture(**_base_capture(
             config, screen, browser_name, vp,
@@ -152,7 +155,7 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
             masked_selectors=[m.selector for m in masks], masked_regions=masked_regions,
             screenshot_sha256=_sha256(shot_abs), title=dom["title"], lang=dom["lang"],
             document=dom["document"], elements=dom["elements"], steps=step_logs, console=console,
-            page_errors=page_errors, network=network,
+            page_errors=page_errors, network=network, axe=axe,
             started_at=started, duration_sec=round(time.perf_counter() - t0, 2),
         ))
     finally:

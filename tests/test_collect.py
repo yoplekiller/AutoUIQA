@@ -412,3 +412,24 @@ def test_responsive_checks_on_real_layout(site_url, tmp_path, browser):
     assert len(ov) == 1 and "12,000원" in ov[0].message and "무료배송" in ov[0].message, [r.message for r in ov]
     tt = sorted(r.message.split("'")[1] for r in rs if r.check_id == "A11Y-TOUCH-TARGET" and r.status == "REVIEW_REQUIRED")
     assert tt == ["더하기", "빼기"], tt  # 닫기(간격)·약관 링크(문장 속)·체크박스(라벨)·확인(큼)은 예외
+
+
+# ── 접근성 axe (Phase 3-3) ──
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_axe_finds_injected_violations_without_network(site_url, tmp_path, browser):
+    if not _can_launch(browser):
+        pytest.skip(f"{browser} 미설치")
+    from autouiqa.checks.engine import run_checks
+    from autouiqa.collect.browser import collect
+    cfg = ProjectConfig.model_validate({
+        "name": "a", "base_url": site_url, "browsers": [browser],
+        "viewports": [{"name": "m", "width": 390, "height": 844, "is_mobile": True}],
+        "screens": [{"id": "a11y", "name": "접근성", "url": "/a11y.html"}],
+    })
+    run, _ = collect(cfg, tmp_path / "runs", run_id="a")
+    cap = json.loads((run / "a11y" / f"{browser}_m.json").read_text(encoding="utf-8"))
+    assert cap["axe"]["error"] is None and cap["axe"]["version"] == "4.14.1"
+    assert not [n for n in cap["network"] if "127.0.0.1" not in n["url"]]  # axe는 파일에서 — 외부 요청 없음
+    fails = {r.message.split("]")[0].strip("[") for r in run_checks(cfg, run).results
+             if r.check_id == "A11Y-AXE" and r.status == "FAIL"}
+    assert fails == {"button-name", "label", "link-name", "color-contrast"}, fails
