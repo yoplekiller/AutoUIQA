@@ -1,0 +1,385 @@
+name: mgmk-a
+base_url: http://127.0.0.1:8771
+browsers:
+- chromium
+viewports:
+- name: '320'
+  width: 320
+  height: 680
+  is_mobile: true
+- name: '360'
+  width: 360
+  height: 760
+  is_mobile: true
+- name: '390'
+  width: 390
+  height: 844
+  is_mobile: true
+safety:
+  read_only: false
+screens:
+- id: menu-price-error
+  name: 메뉴 추가 가격 오류
+  url: /
+  state: 가격 0원
+  spec_refs:
+  - MGMK-02 3. 입력값 유효성 규칙
+  steps:
+  - &id001
+    action: fill
+    role: textbox
+    value: 재민
+  - &id002
+    action: click
+    role: button
+    name: 추가
+  - &id003
+    action: fill
+    role: textbox
+    value: 민수
+  - &id004
+    action: click
+    role: button
+    name: 추가
+  - &id005
+    action: fill
+    role: textbox
+    value: 지영
+  - &id006
+    action: click
+    role: button
+    name: 추가
+  - &id007
+    action: click
+    role: button
+    name: 메뉴 입력 시작
+  - action: click
+    role: button
+    name: + 메뉴 추가
+  - action: fill
+    selector: input[placeholder="ex)삼겹살"]
+    value: 콜라
+  - action: fill
+    selector: input[placeholder="ex)48,000"]
+    value: '0'
+  - action: click
+    role: button
+    name: 민수
+  - action: click
+    role: button
+    name: 등록
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 8:139
+- id: menu-list
+  name: 메뉴 목록
+  url: /
+  state: 메뉴 4개
+  spec_refs:
+  - MGMK-02 4. 분배
+  steps:
+  - *id001
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - &id008
+    action: click
+    role: button
+    name: + 메뉴 추가
+  - &id009
+    action: fill
+    selector: input[placeholder="ex)삼겹살"]
+    value: 삼겹살
+  - &id010
+    action: fill
+    selector: input[placeholder="ex)48,000"]
+    value: '30000'
+  - &id011
+    action: click
+    role: button
+    name: 재민
+  - &id012
+    action: click
+    role: button
+    name: 민수
+  - &id013
+    action: click
+    role: button
+    name: 지영
+  - &id014
+    action: click
+    role: button
+    name: 등록
+  - &id015
+    action: click
+    role: button
+    name: + 메뉴 추가
+  - &id016
+    action: fill
+    selector: input[placeholder="ex)삼겹살"]
+    value: 소주
+  - &id017
+    action: fill
+    selector: input[placeholder="ex)48,000"]
+    value: '10000'
+  - &id018
+    action: click
+    role: button
+    name: 재민
+  - &id019
+    action: click
+    role: button
+    name: 민수
+  - &id020
+    action: click
+    role: button
+    name: 지영
+  - &id021
+    action: click
+    role: button
+    name: 등록
+  - &id022
+    action: click
+    role: button
+    name: + 메뉴 추가
+  - &id023
+    action: fill
+    selector: input[placeholder="ex)삼겹살"]
+    value: 콜라
+  - &id024
+    action: fill
+    selector: input[placeholder="ex)48,000"]
+    value: '2000'
+  - &id025
+    action: click
+    role: button
+    name: 민수
+  - &id026
+    action: click
+    role: button
+    name: 등록
+  - &id027
+    action: click
+    role: button
+    name: + 메뉴 추가
+  - &id028
+    action: fill
+    selector: input[placeholder="ex)삼겹살"]
+    value: 냉면
+  - &id029
+    action: fill
+    selector: input[placeholder="ex)48,000"]
+    value: '12000'
+  - &id030
+    action: click
+    role: button
+    name: 재민
+  - &id031
+    action: click
+    role: button
+    name: 지영
+  - &id032
+    action: click
+    role: button
+    name: 등록
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 8:162
+- id: result-open
+  name: 정산 결과 상세 펼침
+  url: /
+  state: 민수 펼침
+  spec_refs:
+  - MGMK-03 2. 화면 흐름
+  steps:
+  - *id001
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - *id012
+  - *id013
+  - *id014
+  - *id015
+  - *id016
+  - *id017
+  - *id018
+  - *id019
+  - *id020
+  - *id021
+  - *id022
+  - *id023
+  - *id024
+  - *id025
+  - *id026
+  - *id027
+  - *id028
+  - *id029
+  - *id030
+  - *id031
+  - *id032
+  - &id033
+    action: click
+    role: button
+    name: 정산 결과 보기
+  - action: click
+    selector: button:has-text("민수")
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 8:201
+- id: result-new-dialog
+  name: 새 정산 시작 확인
+  url: /
+  state: 확인 창
+  spec_refs:
+  - MGMK-03 2. 화면 흐름
+  steps:
+  - *id001
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - *id012
+  - *id013
+  - *id014
+  - *id015
+  - *id016
+  - *id017
+  - *id018
+  - *id019
+  - *id020
+  - *id021
+  - *id022
+  - *id023
+  - *id024
+  - *id025
+  - *id026
+  - *id027
+  - *id028
+  - *id029
+  - *id030
+  - *id031
+  - *id032
+  - *id033
+  - action: click
+    role: button
+    name: 새 정산 시작하기
+    allow_state_change: false
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 9:139
+- id: manage-delete
+  name: 참여자 관리 삭제 확인
+  url: /
+  state: 민수 삭제 확인 창
+  spec_refs:
+  - MGMK-01 2. 화면 흐름
+  steps:
+  - *id001
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - *id012
+  - *id013
+  - *id014
+  - *id015
+  - *id016
+  - *id017
+  - *id018
+  - *id019
+  - *id020
+  - *id021
+  - *id022
+  - *id023
+  - *id024
+  - *id025
+  - *id026
+  - *id027
+  - *id028
+  - *id029
+  - *id030
+  - *id031
+  - *id032
+  - &id034
+    action: click
+    role: button
+    name: 참여자 3명
+  - &id035
+    action: click
+    selector: button:has-text("삭제") >> nth=1
+    allow_state_change: true
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 9:171
+- id: menu-incomplete
+  name: 미완성 메뉴
+  url: /
+  state: 민수 삭제 후
+  spec_refs:
+  - MGMK-02 5. 예외
+  steps:
+  - *id001
+  - *id002
+  - *id003
+  - *id004
+  - *id005
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - *id012
+  - *id013
+  - *id014
+  - *id015
+  - *id016
+  - *id017
+  - *id018
+  - *id019
+  - *id020
+  - *id021
+  - *id022
+  - *id023
+  - *id024
+  - *id025
+  - *id026
+  - *id027
+  - *id028
+  - *id029
+  - *id030
+  - *id031
+  - *id032
+  - *id034
+  - *id035
+  - action: click
+    selector: '[role=dialog] button:has-text("삭제"), [role=alertdialog] button:has-text("삭제")'
+    allow_state_change: true
+  - action: click
+    role: button
+    name: 완료
+  figma:
+    file_key: CdcOlZ5Ah71cPEwZh1HNhI
+    node_id: 9:196

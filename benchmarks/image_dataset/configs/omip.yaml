@@ -1,0 +1,21 @@
+name: omip
+base_url: http://127.0.0.1:8772
+browsers:
+- chromium
+viewports:
+- name: '320'
+  width: 320
+  height: 680
+  is_mobile: true
+- name: '360'
+  width: 360
+  height: 760
+  is_mobile: true
+- name: '390'
+  width: 390
+  height: 844
+  is_mobile: true
+screens:
+- id: home
+  name: 첫 화면
+  url: /

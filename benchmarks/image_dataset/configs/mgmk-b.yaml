@@ -1,0 +1,102 @@
+name: mgmk-b
+base_url: http://127.0.0.1:8771
+browsers:
+- chromium
+viewports:
+- name: '320'
+  width: 320
+  height: 680
+  is_mobile: true
+- name: '360'
+  width: 360
+  height: 760
+  is_mobile: true
+- name: '390'
+  width: 390
+  height: 844
+  is_mobile: true
+screens:
+- id: p-initial
+  name: 참여자 등록(처음)
+  url: /
+  spec_refs:
+  - 2. 화면 흐름
+  spec_quotes:
+  - 오늘 누가 같이 먹었나요?
+  - 참여자 이름
+  - ex)재민
+- id: p-empty-error
+  name: 빈 이름 추가
+  url: /
+  state: 빈 이름 오류
+  spec_refs:
+  - 3. 입력값 유효성 규칙
+  steps:
+  - action: click
+    role: button
+    name: 추가
+  spec_quotes:
+  - 이름을 입력해주세요.
+- id: p-dup-error
+  name: 중복 이름 추가
+  url: /
+  state: 중복 오류
+  spec_refs:
+  - 3. 입력값 유효성 규칙
+  steps:
+  - action: fill
+    role: textbox
+    value: 재민
+  - action: click
+    role: button
+    name: 추가
+  - action: fill
+    role: textbox
+    value: ' 재민'
+  - action: click
+    role: button
+    name: 추가
+  spec_quotes:
+  - 이미 등록된 이름이에요.
+- id: p-two
+  name: 참여자 2명
+  url: /
+  state: 2명 등록
+  spec_refs:
+  - 2. 화면 흐름
+  steps:
+  - action: fill
+    role: textbox
+    value: 재민
+  - action: click
+    role: button
+    name: 추가
+  - action: fill
+    role: textbox
+    value: 민수
+  - action: click
+    role: button
+    name: 추가
+  spec_quotes:
+  - 다음
+- id: menu
+  name: 메뉴 목록
+  url: /
+  state: 참여자 2명 후 메뉴 화면
+  spec_refs: []
+  steps:
+  - action: fill
+    role: textbox
+    value: 재민
+  - action: click
+    role: button
+    name: 추가
+  - action: fill
+    role: textbox
+    value: 민수
+  - action: click
+    role: button
+    name: 추가
+  - action: click
+    role: button
+    name: 메뉴 입력 시작

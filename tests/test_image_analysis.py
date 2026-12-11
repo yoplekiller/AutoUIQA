@@ -253,3 +253,36 @@ def test_design_text_change_confirmed_by_baseline_becomes_fail(tmp_path):
     _, rep2 = analyze_image(ImageJob(image=err, design_snapshot=snap, figma_node="2:0"), tmp_path / "runs2",
                             _ocr(("총 주문 근액", 20, 20, 84, 14)))
     assert not any(r.status == "FAIL" for r in rep2.results if r.check_id == "DESIGN-TEXT")
+
+
+# ── 2026-12-11 벤치마크(306건)에서 나온 오탐: 정상·검증 불가 이미지의 글자색 FAIL 7건 ──
+def test_color_fail_needs_change_vs_baseline_beyond_tolerance(tmp_path):
+    # 정상 이미지도 시안과 ΔE 9쯤 다르고(허용치 12 안), 오류 이미지는 거기서 ΔE 4만 더 달라 12를 살짝 넘음 → 확정 금지
+    snap = _snapshot(tmp_path)  # 시안 #3182F6
+    base = _screen(tmp_path / "base.png", [(200, 20, 40, 14, (36, 118, 224))])
+    err = _screen(tmp_path / "err.png", [(200, 20, 40, 14, (22, 96, 200))])
+    job = ImageJob(image=err, baseline=base, design_snapshot=snap, figma_node="1:0")
+    _, rep = analyze_image(job, tmp_path / "runs", _ocr(("수정", 200, 20, 40, 14)), baseline_ocr=_ocr(("수정", 200, 20, 40, 14)))
+    col = [r for r in rep.results if r.check_id == "DESIGN-COLOR"]
+    assert col and not any(r.status == "FAIL" for r in col)
+    assert any("정상 이미지와의 색 차이" in r.message for r in col if r.status == "REVIEW_REQUIRED")
+
+
+def test_whole_screen_change_downgrades_design_fail(tmp_path):
+    # 화면 전체가 어두운 덮개로 바뀜(팝업) → 글자색이 시안과 크게 달라도 확정하지 않음
+    snap = _snapshot(tmp_path)
+    base = _screen(tmp_path / "base.png", [(200, 20, 40, 14, (49, 130, 246))])
+    err = _screen(tmp_path / "err.png", [(200, 20, 40, 14, (20, 55, 105))], bg=(110, 110, 110))
+    job = ImageJob(image=err, baseline=base, design_snapshot=snap, figma_node="1:0")
+    _, rep = analyze_image(job, tmp_path / "runs", _ocr(("수정", 200, 20, 40, 14)), baseline_ocr=_ocr(("수정", 200, 20, 40, 14)))
+    assert not any(r.status == "FAIL" for r in rep.results)
+    assert any("화면 대부분" in r.message for r in rep.results if r.check_id == "DESIGN-COLOR")
+
+
+def test_real_color_change_with_baseline_still_fails(tmp_path):
+    snap = _snapshot(tmp_path)
+    base = _screen(tmp_path / "base.png", [(200, 20, 40, 14, (49, 130, 246))])
+    err = _screen(tmp_path / "err.png", [(200, 20, 40, 14, (192, 57, 43))])
+    job = ImageJob(image=err, baseline=base, design_snapshot=snap, figma_node="1:0")
+    _, rep = analyze_image(job, tmp_path / "runs", _ocr(("수정", 200, 20, 40, 14)), baseline_ocr=_ocr(("수정", 200, 20, 40, 14)))
+    assert any(r.status == "FAIL" and r.check_id == "DESIGN-COLOR" for r in rep.results)
