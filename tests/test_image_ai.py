@@ -143,3 +143,15 @@ def test_builtin_mock_costs_nothing_and_skips_ledger(tmp_path):
     run_dir = _review_run(tmp_path)
     u = run_image_ai(run_dir, _opts(tmp_path))
     assert u["calls"] > 0 and u["est_cost_krw"] == 0 and spent_today(_opts(tmp_path)) == 0
+
+
+def test_gemini_error_records_http_status_without_key():
+    # 2026-12-11 실측: 실패가 'HTTPError'로만 남아 원인(429·503 등)을 알 수 없었음
+    import urllib.error
+    from autouiqa.ai.review import gemini_provider
+
+    def post(url, headers, body):
+        raise urllib.error.HTTPError(url, 503, "Service Unavailable key=SECRETKEY", {}, None)
+    with pytest.raises(AIError) as ei:
+        gemini_provider("m", "SECRETKEY", post=post)("p", b"png")
+    assert "503" in str(ei.value) and "SECRETKEY" not in str(ei.value)
