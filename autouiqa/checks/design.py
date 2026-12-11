@@ -3,7 +3,8 @@
 1) 매핑(디자인 레이어 ↔ 화면 요소)
    - high  : 레이어 이름이 "#값" 또는 "testid=값" → data-testid(또는 id)가 같은 요소
    - medium: TEXT 레이어 글자와 정확히 같은 글자를 가진 보이는 요소가 하나뿐
-   - low   : 같은 글자가 여럿(위치가 가장 가까운 것) 또는 비슷한 글자(유사도 0.8+)
+   - medium: 같은 글자가 여럿이어도 시안 레이어 수 = 화면 요소 수면 읽는 순서대로 짝(text+order)
+   - low   : 같은 글자가 여럿인데 수가 다름(위치가 가장 가까운 것) 또는 비슷한 글자(유사도 0.8+)
    low 매핑으로는 FAIL을 내지 않는다(REVIEW_REQUIRED) — 설계 "기준 미만 = REVIEW".
 2) 비교는 디자인 프레임 폭 = viewport 폭일 때만(390 시안을 1280 화면에 대지 않음). 아니면 NOT_APPLICABLE.
 3) 오토 레이아웃 ≠ CSS → 위치 차이는 FAIL로 올리지 않고 REVIEW만.
@@ -73,6 +74,7 @@ def _weight(v) -> float | None:
 class Mapping:
     def __init__(self, node: DesignNode, el: Element | None, confidence: str, method: str):
         self.node, self.el, self.confidence, self.method = node, el, confidence, method
+        self.same: list[Element] = []  # 같은 글자 후보(순서 짝짓기용)
 
 
 def _el_text(el: Element) -> str:
@@ -115,7 +117,9 @@ def map_nodes(frame: DesignFrame, cap: Capture) -> list[Mapping]:
         if len(same) == 1:
             out.append(Mapping(n, same[0], "medium", "text"))
         elif len(same) > 1:
-            out.append(Mapping(n, min(same, key=lambda e: math.dist((e.bbox.x, e.bbox.y), (n.x, n.y))), "low", "text+position"))
+            m = Mapping(n, min(same, key=lambda e: math.dist((e.bbox.x, e.bbox.y), (n.x, n.y))), "low", "text+position")
+            m.same = same
+            out.append(m)
         else:
             best, ratio = None, 0.0
             for e in vis:
@@ -125,7 +129,29 @@ def map_nodes(frame: DesignFrame, cap: Capture) -> list[Mapping]:
                     if r > ratio:
                         best, ratio = e, r
             out.append(Mapping(n, best if ratio >= 0.8 else None, "low" if ratio >= 0.8 else "none", f"similar {ratio:.2f}"))
+    _pair_repeated_by_order(out)
     return out
+
+
+def _reading_order(x: float, y: float) -> tuple:
+    return (round(y / 4), x)  # 4px 안의 높이 차이는 같은 줄로 보고 왼쪽부터
+
+
+def _pair_repeated_by_order(maps: list[Mapping]) -> None:
+    """같은 글자가 여러 개(2026-12-11 먹은만큼 목록의 '수정' 4개): 시안 레이어 수와 화면 요소 수가 같으면
+    읽는 순서(위→아래, 왼→오)대로 짝짓고 medium으로 올린다. 수가 다르면 어느 것끼리 짝인지 모르므로 low 그대로."""
+    groups: dict[str, list[Mapping]] = {}
+    for m in maps:
+        if m.method == "text+position":
+            groups.setdefault(norm(m.node.text), []).append(m)
+    for ms in groups.values():
+        same = ms[0].same
+        if len(ms) != len(same):
+            continue
+        ms_sorted = sorted(ms, key=lambda m: _reading_order(m.node.x, m.node.y))
+        els_sorted = sorted(same, key=lambda e: _reading_order(e.bbox.x, e.bbox.y))
+        for m, e in zip(ms_sorted, els_sorted):
+            m.el, m.confidence, m.method = e, "medium", "text+order"
 
 
 # ── 검사 ──

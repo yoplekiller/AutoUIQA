@@ -266,3 +266,37 @@ def test_input_placeholder_and_value_are_not_mismatched(tmp_path):
     rs = [r for r in check_capture(_cap390(els), _cfg(tmp_path, _input_snapshot(tmp_path)), "c")
           if r.check_id.startswith("DESIGN") and r.status != "PASS"]
     assert rs == [], [r.message for r in rs]
+
+
+def _repeat_snapshot(tmp_path, n_design=4):
+    from autouiqa.sources.design_snapshot import DesignFrame, DesignNode, DesignSnapshot
+    nodes = [DesignNode(id=f"7:{i}", name="수정", type="TEXT", path="", x=290, y=112 + 108 * i, width=21, height=11,
+                        text="수정", font_size=13, color="#3182F6") for i in range(n_design)]
+    fr = DesignFrame(file_key="FILEKEY", node_id="1:2", name="메뉴 목록", width=390, height=844, nodes=nodes)
+    p = tmp_path / "rep.json"
+    p.write_text(DesignSnapshot(source="manual", created_at="t", frames=[fr]).model_dump_json(), encoding="utf-8")
+    return p
+
+
+def _repeat_els(color="rgb(49, 130, 246)", n=4):
+    return [_el(i, "수정", x=290, y=112 + 108 * i, w=21, h=11, tag="button",
+                styles=_st(fontSize="13px", fontWeight="700", color=color)) for i in range(n)]
+
+
+def test_repeated_text_paired_by_order_when_counts_match(tmp_path):
+    # 2026-12-11 먹은만큼 메뉴 목록: '수정' 4개가 시안에도 4개 → 순서대로 짝(medium), 색이 바뀌면 FAIL로 잡혀야 함(전엔 low라 REVIEW만)
+    snap = _repeat_snapshot(tmp_path)
+    frame = load_snapshot(snap).frame("1:2")
+    maps = [(m.node.id, m.confidence, m.el.idx) for m in map_nodes(frame, _cap390(_repeat_els()))]
+    assert maps == [(f"7:{i}", "medium", i) for i in range(4)]
+    rs = _by(check_capture(_cap390(_repeat_els(color="rgb(192, 57, 43)")), _cfg(tmp_path, snap), "c"), "DESIGN-COLOR")
+    assert [r.status for r in rs].count("FAIL") == 4
+
+
+def test_repeated_text_with_count_mismatch_stays_low(tmp_path):
+    # 화면에 하나 더 있거나 빠지면 어느 것끼리 짝인지 모름 → 예전처럼 가까운 위치(low), FAIL 금지
+    snap = _repeat_snapshot(tmp_path, n_design=3)
+    frame = load_snapshot(snap).frame("1:2")
+    assert {m.confidence for m in map_nodes(frame, _cap390(_repeat_els()))} == {"low"}
+    rs = _by(check_capture(_cap390(_repeat_els(color="rgb(192, 57, 43)")), _cfg(tmp_path, snap), "c"), "DESIGN-COLOR")
+    assert rs and not any(r.status == "FAIL" for r in rs)
