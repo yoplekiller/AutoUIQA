@@ -29,6 +29,8 @@ NAV_TIMEOUT_MS = 30_000
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SETTLE_MS = 300  # networkidle 뒤 폰트·이미지 디코딩 여유
 LAYOUT_SETTLE_MAX_MS = 2000
+# 촬영 순간에만 적용: will-change 레이어는 소수점 위치에서 페이지를 열 때마다 다르게 그려질 수 있음(내용·위치는 그대로)
+SCREENSHOT_STYLE = "*, *::before, *::after { will-change: auto !important; }"
 # 보이는 요소 위치 요약(0.01px) — JS로 움직이는 애니메이션은 screenshot(animations="disabled")이 멈추지 못함
 LAYOUT_SIG_JS = """() => { let s = ''; for (const el of document.querySelectorAll('body *')) {
   const r = el.getBoundingClientRect(); if (r.width || r.height) s += r.x.toFixed(2) + ',' + r.y.toFixed(2) + ',' + r.width.toFixed(2) + ',' + r.height.toFixed(2) + ';'; }
@@ -176,7 +178,7 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
                 if b:  # bounding_box는 viewport 기준 → 문서 기준으로
                     sx, sy = page.evaluate("[window.scrollX, window.scrollY]")
                     masked_regions.append({"x": b["x"] + sx, "y": b["y"] + sy, "width": b["width"], "height": b["height"]})
-        page.screenshot(path=str(shot_abs), full_page=True, animations="disabled", caret="hide",
+        page.screenshot(path=str(shot_abs), full_page=True, animations="disabled", caret="hide", style=SCREENSHOT_STYLE,
                         mask=[page.locator(m.selector) for m in masks], mask_color="#FF00FF")
         # 접근성 검사는 스크린샷·DOM 수집 뒤(axe가 페이지에 스크립트를 더해도 증빙엔 영향 없음)
         axe = None if {"A11Y", "A11Y-AXE"} & set(config.checks.disabled) else run_axe(page, [m.selector for m in masks])
