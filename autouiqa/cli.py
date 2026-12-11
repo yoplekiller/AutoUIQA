@@ -146,6 +146,46 @@ def _print_report(out, defects):
           " 같은 결함은 1건으로 묶음)")
 
 
+def _parse_mask(v: str) -> tuple[int, int, int, int]:
+    parts = [int(float(x)) for x in v.split(",")]
+    if len(parts) != 4 or parts[2] <= 0 or parts[3] <= 0:
+        raise argparse.ArgumentTypeError("--mask는 x,y,너비,높이(오류 이미지 픽셀)")
+    return tuple(parts)
+
+
+def _cmd_analyze_image(args) -> int:
+    from autouiqa.checks.engine import dump_summary
+    from autouiqa.collect.image import ImageMeta
+    from autouiqa.image_analysis import ImageJob, analyze_image, figma_node_from
+    from autouiqa.ocr import OcrError, fake_ocr, windows_ocr
+    from autouiqa.report.build import build_report
+    steps = []
+    if args.steps_file:
+        steps = [ln.strip() for ln in Path(args.steps_file).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    meta = ImageMeta(os=args.os, browser=args.browser, device=args.device, resolution=args.resolution,
+                     environment=args.env, app_version=args.app_version, description=args.description,
+                     steps=steps, preconditions=args.preconditions)
+    job = ImageJob(image=Path(args.image), screen_id=args.screen_id, screen_name=args.screen_name,
+                   baseline=Path(args.baseline) if args.baseline else None,
+                   spec_files=[Path(p) for p in args.spec or []], spec_refs=args.spec_ref or [],
+                   design_snapshot=Path(args.design) if args.design else None,
+                   figma_node=figma_node_from(args.figma), css_width=args.css_width,
+                   masks_px=args.mask or [], meta=meta)
+    ocr = (lambda _p: fake_ocr(Path(args.ocr_json))) if args.ocr_json else windows_ocr
+    base_ocr = (lambda _p: fake_ocr(Path(args.baseline_ocr_json))) if args.baseline_ocr_json else None
+    try:
+        run_dir, report = analyze_image(job, Path(args.out), ocr, baseline_ocr=base_ocr)
+    except OcrError as e:
+        print(f"[중단] {e}")
+        return 2
+    print(f"분석 완료: {run_dir}")
+    print(dump_summary(report))
+    html_path, defects = build_report(run_dir)
+    _print_report(html_path, defects)
+    print("  ※ 글자는 OCR로 읽은 값입니다(오독 가능). 이미지로 확인할 수 없는 항목은 '해당 없음'으로 남깁니다.")
+    return 1 if report.counts.get("FAIL") else 0
+
+
 def _cmd_figma(args) -> int:
     from autouiqa.sources.figma_rest import FigmaError, fetch_snapshot
     config = _load_or_report(args.config)
@@ -360,6 +400,26 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--jira", help="Jira 초안 Markdown·CSV를 만들 곳")
     p_exp.add_argument("--include-review", action="store_true", help="확인 필요도 포함(기본은 결함·근거 충돌만)")
     p_exp.set_defaults(func=_cmd_export)
+    p_img = sub.add_parser("analyze-image", help="사람이 캡처한 오류 이미지를 기획서·Figma·정상 이미지와 비교(외부 전송 없음)")
+    p_img.add_argument("image", help="오류 화면 이미지(PNG·JPG·JPEG)")
+    p_img.add_argument("--baseline", help="정상 화면 이미지")
+    p_img.add_argument("--spec", action="append", help="기획서 파일(여러 번 가능)")
+    p_img.add_argument("--spec-ref", action="append", help="검사할 기획서 절(예: '2. 화면 흐름')")
+    p_img.add_argument("--design", help="Figma 스냅샷 JSON(figma-snapshot 또는 MCP로 저장한 것)")
+    p_img.add_argument("--figma", help="Figma URL(node-id 포함) 또는 프레임 id(8:162)")
+    p_img.add_argument("--css-width", type=float, help="화면의 CSS 폭(px). 없으면 시안 폭, 그것도 없으면 이미지 폭")
+    p_img.add_argument("--mask", action="append", type=_parse_mask, help="가릴 영역 x,y,너비,높이(이미지 픽셀, 개인정보 등)")
+    p_img.add_argument("--screen-id", default="image")
+    p_img.add_argument("--screen-name", default="오류 이미지")
+    for opt, h in [("--os", "OS·버전"), ("--browser", "브라우저·버전"), ("--device", "기기명"), ("--resolution", "화면 해상도"),
+                   ("--env", "테스트 환경(dev/stage/prod 등)"), ("--app-version", "앱·빌드 버전"),
+                   ("--description", "오류 설명"), ("--preconditions", "사전 조건")]:
+        p_img.add_argument(opt, help=f"{h} — 없으면 리포트에 '미확인'")
+    p_img.add_argument("--steps-file", help="재현 절차(한 줄에 한 단계). 없으면 재현 절차를 만들지 않음")
+    p_img.add_argument("--ocr-json", help=argparse.SUPPRESS)  # 시험용: OCR 대신 JSON
+    p_img.add_argument("--baseline-ocr-json", help=argparse.SUPPRESS)
+    p_img.add_argument("--out", default="runs")
+    p_img.set_defaults(func=_cmd_analyze_image)
     p_fig = sub.add_parser("figma-snapshot", help="Figma REST로 디자인 스냅샷 저장(FIGMA_TOKEN 필요)")
     p_fig.add_argument("config")
     p_fig.add_argument("--out", required=True)
