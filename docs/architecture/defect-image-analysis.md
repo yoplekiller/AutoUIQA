@@ -76,6 +76,9 @@ FAIL은 아래 둘 중 하나일 때만 낸다(측정 후 조정).
 
 ## 5. 구현 순서와 각 단계의 검증
 
+> **진행 상태(2026-12-11)**: Phase 1~8 1차 완료. 각 단계 기록은 `docs/changes/2026-12-11_image-analysis-phase*.md`, 측정 결과는 `docs/benchmark/defect-image-results.md`.
+> 미완료: AI 3모드 비교(비용 승인 전), 수동 QA 시간 비교(측정 대기), Jira 실제 등록·첨부(승인 필요), 품질 낮은 이미지(JPEG·저해상도) 감지, 기획서·시안 충돌을 근거 충돌로 보고.
+
 | Phase | 내용 | 완료 기준(실측) |
 |---|---|---|
 | 2 | `analyze-image`: 파일 검사·정규화·OCR→Capture, 정상 이미지 비교(VISUAL-DIFF 재사용) | 손상 파일·형식 위장 BLOCKED, 배율만 다른 같은 화면 오탐 0, 주입 결함 위치 검출 |
