@@ -30,7 +30,7 @@ from autouiqa.checks.rules import check_broken_text, make
 from autouiqa.checks.spec_text import extract_quotes, norm
 from autouiqa.checks.spec_text import check_spec_text
 from autouiqa.checks.visual import diff_regions
-from autouiqa.collect.image import ImageInputError, ImageMeta, build_capture, validate_image
+from autouiqa.collect.image import ImageInputError, ImageMeta, build_capture, paint_masks, validate_image
 from autouiqa.config import ProjectConfig
 from autouiqa.models import BBox, Capture, CheckReport, CheckResult, Evidence, RunManifest
 from autouiqa.ocr import OcrLine
@@ -149,6 +149,8 @@ def _visual(cap: Capture, base_cap: Capture | None, run_dir: Path, rel: str, job
     with Image.open(job.baseline) as im:
         base_im = im.convert("RGB")
     H, W = cur.shape[:2]
+    k = base_im.width / W  # 오류 이미지 마스크를 정상 이미지 크기로 옮겨 같은 자리를 가림
+    paint_masks(base_im, [(round(x * k), round(y * k), round(w * k), round(h * k)) for x, y, w, h in job.masks_px])
     ar_c, ar_b = H / W, base_im.height / base_im.width
     if abs(ar_c - ar_b) / ar_b > ASPECT_TOL:
         return [make("VISUAL-DIFF", VISUAL_RULE, cap, rel, "BLOCKED",

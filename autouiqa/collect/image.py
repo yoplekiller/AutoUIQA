@@ -149,6 +149,15 @@ def ocr_elements(lines: list[OcrLine], arr: np.ndarray, dpr: float, masks_px: li
     return out
 
 
+def paint_masks(img, masks_px) -> None:
+    """민감정보 영역(이미지 픽셀 x,y,w,h)을 검게 칠한다(제자리 수정 — 처리용 사본에만 쓴다)."""
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(img)
+    for x, y, w, h in masks_px or []:
+        if w > 0 and h > 0:
+            d.rectangle((x, y, x + w - 1, y + h - 1), fill=(0, 0, 0))
+
+
 def build_capture(*, image: Path, run_dir: Path, screen_id: str, screen_name: str, css_width: float | None,
                   lines: list[OcrLine] | None, references: list[str], masks_px: list[tuple[int, int, int, int]],
                   meta: ImageMeta, blocked: str | None = None) -> Capture:
@@ -165,6 +174,7 @@ def build_capture(*, image: Path, run_dir: Path, screen_id: str, screen_name: st
     shutil.copy2(image, inp / f"original{image.suffix.lower()}")  # 바이트 그대로
     with Image.open(image) as im:
         rgb = im.convert("RGB")
+    paint_masks(rgb, masks_px)  # 처리용 사본만 가림 — input/ 원본은 그대로. 이후 증빙·표시 이미지·AI 전송은 모두 이 사본에서
     rgb.save(run_dir / "original.png")
     arr = np.asarray(rgb)
     H, W = arr.shape[:2]

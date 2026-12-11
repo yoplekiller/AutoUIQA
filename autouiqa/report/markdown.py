@@ -45,6 +45,15 @@ def _spec_line(info: dict) -> str:
     return f"{', '.join(files)} — " + (f"절 {', '.join(refs)}" if refs else "절 지정 없음(--spec-ref 없으면 문구 대조 안 함)")
 
 
+def _ai_summary(ai: dict | None) -> str:
+    if not ai:
+        return "- AI 추론: 사용 안 함 (규칙 기반 결과만)"
+    return (f"- AI 보조: {ai.get('provider')} — 호출 {ai.get('calls', 0)}회 · 캐시 {ai.get('cache_hits', 0)}회 · 실패 "
+            f"{ai.get('errors', 0)}회 · 상한으로 건너뜀 {ai.get('skipped_by_limit', 0) + ai.get('skipped_by_daily_cap', 0)}건 · "
+            f"토큰 입력 {ai.get('input_tokens', 0)}/출력 {ai.get('output_tokens', 0)} · 추정 {ai.get('est_cost_krw', ai.get('cost_krw'))}원 "
+            f"({ai.get('cost_note') or ''}). AI 의견은 참고용이며 판정을 바꾸지 않았습니다")
+
+
 def _env_line(meta: dict) -> str:
     return " · ".join(f"{label}: {meta.get(k) or '미확인'}" for k, label in ENV)
 
@@ -122,7 +131,7 @@ def render_report_md(run_dir: Path) -> str:
           f" · Figma {'프레임 ' + figma if figma else '없음'} · 정상 이미지 {'있음' if info.get('baseline') else '없음'}",
           f"- 테스트 환경(입력값): {_env_line(meta)}",
           f"- 오류 설명(입력값): {meta.get('description') or '입력 없음'}",
-          "- AI 추론: 사용 안 함 (규칙 기반 결과만)", ""]
+          _ai_summary(report.ai_usage), ""]
 
     for i, d in enumerate(defects, 1):
         actuals = sorted({o["actual"] for o in d["occurrences"] if o.get("actual")})
@@ -130,7 +139,10 @@ def render_report_md(run_dir: Path) -> str:
         spec_refs = [e["ref"] for e in d.get("evidence", []) if e["type"] == "SPECIFICATION"]
         ev = [f"규칙 {d['check_id']}: {d['rule']}"] + \
              [f"{e['type']} {e['ref']}" + (f": {e['quote']}" if e.get("quote") else "") for e in d.get("evidence", [])
-              if e["type"] != "RULE"]
+              if e["type"] not in ("RULE", "AI_SUGGESTED")]
+        ai_ev = [e for e in d.get("evidence", []) if e["type"] == "AI_SUGGESTED"]
+        ai_line = ("AI 추론(참고 — 판정 바꾸지 않음, 사실 아님): " + " / ".join(e["quote"] for e in ai_ev)) if ai_ev \
+            else "AI 추론: 사용 안 함"
         method = METHOD.get(d["check_id"], "규칙 기반")
         if any(e["type"] == "BASELINE" for e in d.get("evidence", [])) or "정상 이미지" in d["title"]:
             method += " + 정상 이미지 대조"
@@ -149,7 +161,7 @@ def render_report_md(run_dir: Path) -> str:
               f"- **관련 기획서 요구사항 ID**: {', '.join(reqs) if reqs else (', '.join(spec_refs) if spec_refs else '없음')}",
               f"- **관련 Figma Frame**: {figma if figma and d['check_id'].startswith('DESIGN-') else '해당 없음'}",
               f"- **심각도 제안**: {d['severity']} / 우선순위 제안 {PRIORITY.get(d['severity'], 'Medium')} (사람이 확정)",
-              f"- **검증 방식**: 규칙 — {method} · 신뢰도 {d['confidence']}(참고값) · AI 추론: 사용 안 함",
+              f"- **검증 방식**: 규칙 — {method} · 신뢰도 {d['confidence']}(참고값) · {ai_line}",
               f"- **원본 이미지**: `{original}` (수정하지 않음)",
               f"- **오류 위치 표시 이미지**: `{files.get('annotated') or '없음'}` 번호 {i} — {_places(d)}"
               + (f" · 비교 `{files['comparison']}`" if files.get("comparison") else "")
