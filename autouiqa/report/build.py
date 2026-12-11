@@ -8,6 +8,7 @@
 
 import html
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -54,6 +55,15 @@ class Defect(BaseModel):
     tc_ids: list[str] = []
 
 
+def image_steps(run_dir: Path) -> list[str]:
+    """이미지 분석 실행에 사람이 입력한 재현 절차(앞의 '1.'·'2)' 번호는 뗌). 없으면 빈 목록 — 지어내지 않는다."""
+    p = run_dir / "image_meta.json"
+    if not p.exists():
+        return []
+    steps = json.loads(p.read_text(encoding="utf-8")).get("meta", {}).get("steps") or []
+    return [re.sub(r"^\s*\d+\s*[.)]\s*", "", x).strip() for x in steps if x.strip()]
+
+
 def build_defects(run_dir: Path, report: CheckReport) -> list[Defect]:
     caps: dict[str, Capture] = {}
     groups: dict[str, list[CheckResult]] = {}
@@ -91,6 +101,8 @@ def build_defects(run_dir: Path, report: CheckReport) -> list[Defect]:
         ]
         if w.selector:
             repro.append(f"요소 확인: {w.selector}")
+        if cap0.browser == "image":  # 사람이 캡처한 이미지: 브라우저 재현 정보는 사실이 아님 → 입력된 재현 절차만
+            repro = image_steps(run_dir)
         defects.append(Defect(
             defect_id=did, fingerprint=fp, status=w.status, check_id=w.check_id, severity=w.severity,
             confidence=w.confidence, screen_id=w.screen_id, screen_name=cap0.screen_name, title=w.message,
@@ -179,7 +191,8 @@ def _card(d: Defect) -> str:
             f'<span class="badge {e(d.status)}">{e(STATUS_KO.get(d.status, d.status))}</span>'
             f'<span class="badge">{e(d.defect_id)}</span><div class="title">{e(d.title)}</div>'
             f'<table class="kv">{kv}</table>{quotes}<div class="occ">{"".join(figs)}</div>'
-            f'<details><summary>재현 정보</summary><ol>{repro}</ol></details></section>')
+            + (f'<details><summary>재현 정보</summary><ol>{repro}</ol></details></section>' if d.repro else
+             '<details><summary>재현 정보</summary><p>재현 절차 입력 없음(지어내지 않음)</p></details></section>'))
 
 
 def _coverage_table(report: CheckReport, shared: dict[str, str] | None = None) -> str:
@@ -246,6 +259,9 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
                    + (f" 실제 페이지 열기 {manifest.page_loads}회." if manifest.page_loads is not None else "")
                    + "</p>") if pairs else ""
     cards = "".join(_card(d) for d in defects) or "<p>결함·확인 필요 항목이 없습니다.</p>"
+    image_run = any(r.browser == "image" for r in report.results)
+    lead = ("사람이 캡처한 이미지를 분석한 결과입니다. 글자는 OCR로 읽은 값(오독 가능)이고, 이미지로 확인할 수 없는 항목은 '해당 없음'입니다."
+            if image_run else "모바일·WebKit 결과는 Playwright 에뮬레이션입니다(실기기·실제 Safari 아님).")
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoUI QA 리포트 — {e(manifest.project)} {e(manifest.run_id)}</title><style>{CSS}</style></head>
@@ -253,7 +269,7 @@ def render_html(manifest: RunManifest, report: CheckReport, defects: list[Defect
 <div class="meta">실행 {e(manifest.run_id)} · 수집 {e(manifest.started_at)} ({e(manifest.duration_sec)}초) · 검사 {e(report.created_at)} ·
 도구 {e(__version__)} · 설정 해시 {e(report.config_sha256[:12])}</div></header>
 <main>
-<div class="notice">모바일·WebKit 결과는 Playwright 에뮬레이션입니다(실기기·실제 Safari 아님). 규칙 기반 판정이며,
+<div class="notice">{lead} 규칙 기반 판정이며,
 "확인 필요"는 결함이 아닐 수 있고, "근거 충돌"은 기획서와 디자인이 서로 달라 어느 쪽이 맞는지 사람이 정해야 하는 항목입니다. 결함 수는 브라우저·화면 크기가 달라도 같은 결함을 1건으로 묶은 수입니다.</div>
 {warn}
 <div class="counts"><div class="count">결함 묶음<b>{n_fail}</b></div><div class="count">근거 충돌 묶음<b>{n_conf}</b></div><div class="count">확인 필요 묶음<b>{n_rev}</b></div>{counts}</div>
