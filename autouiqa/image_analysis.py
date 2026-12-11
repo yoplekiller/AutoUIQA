@@ -395,6 +395,7 @@ def analyze_image(job: ImageJob, out_root: Path, ocr: OcrFn, run_id: str | None 
                                               "css_width": css_w, "device_scale_factor": cap.viewport.device_scale_factor,
                                               "meta": job.meta.__dict__, "masks_px": job.masks_px,
                                               "baseline": job.baseline.name if job.baseline else None,
+                                              "spec_files": [Path(f).name for f in job.spec_files],
                                               "spec_refs": job.spec_refs, "figma_node": job.figma_node})
 
     base_dir = None

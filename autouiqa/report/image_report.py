@@ -13,6 +13,7 @@ from pathlib import Path
 from autouiqa.models import Capture, CheckReport
 from autouiqa.report.annotate import Mark, to_pixels, write_images
 from autouiqa.report.build import build_report
+from autouiqa.report.markdown import write_report_md
 
 
 def finalize_image_report(run_dir: Path) -> dict:
@@ -50,4 +51,12 @@ def finalize_image_report(run_dir: Path) -> dict:
                      "size_px": list(size) if size[0] else None, "device_scale_factor": dpr,
                      "files": {k: v for k, v in images.items() if k != "note"}, "note": images.get("note")}
     (run_dir / "defects.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {"html": html_path, "defects": defects, "images": images}
+    md = write_report_md(run_dir)
+    if images.get("annotated"):  # report.html 위쪽에 전체 표시 이미지(결함 번호 = 카드 순서)
+        html = html_path.read_text(encoding="utf-8")
+        figs = "".join(f'<figure><a href="{v}"><img src="{v}" alt="{k}"></a><figcaption>{k}</figcaption></figure>'
+                       for k, v in images.items() if k != "note" and v)
+        html = html.replace("<h2>결함·근거 충돌·확인 필요</h2>",
+                            f'<h2>오류 위치 표시</h2><div class="occ">{figs}</div>\n<h2>결함·근거 충돌·확인 필요</h2>', 1)
+        html_path.write_text(html, encoding="utf-8")
+    return {"html": html_path, "md": md, "defects": defects, "images": images}
