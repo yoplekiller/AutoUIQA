@@ -28,6 +28,25 @@ DOM_EXTRACT_JS = (Path(__file__).parent / "dom_extract.js").read_text(encoding="
 NAV_TIMEOUT_MS = 30_000
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 SETTLE_MS = 300  # networkidle 뒤 폰트·이미지 디코딩 여유
+LAYOUT_SETTLE_MAX_MS = 2000
+# 보이는 요소 위치 요약(0.01px) — JS로 움직이는 애니메이션은 screenshot(animations="disabled")이 멈추지 못함
+LAYOUT_SIG_JS = """() => { let s = ''; for (const el of document.querySelectorAll('body *')) {
+  const r = el.getBoundingClientRect(); if (r.width || r.height) s += r.x.toFixed(2) + ',' + r.y.toFixed(2) + ',' + r.width.toFixed(2) + ',' + r.height.toFixed(2) + ';'; }
+  return s; }"""
+
+
+def wait_layout_stable(sample, wait, interval_ms: int = 100, max_ms: int = LAYOUT_SETTLE_MAX_MS) -> bool:
+    """앞뒤 측정값이 같아질 때까지 기다림. 끝내 계속 움직이면(자동 넘김 배너 등) False — 수집은 그대로 진행.
+    2026-12-11 먹은만큼 확인창: 열림 애니메이션이 덜 끝나 실행마다 위치가 0.02~0.04px 달라져 시각 비교 REVIEW 오탐."""
+    prev, waited = sample(), 0
+    while waited + interval_ms <= max_ms:
+        wait(interval_ms)
+        waited += interval_ms
+        cur = sample()
+        if cur == prev:
+            return True
+        prev = cur
+    return False
 
 
 def _sha256(path: Path) -> str:
@@ -143,6 +162,7 @@ def capture_page(browser_obj, browser_name: str, config: ProjectConfig, screen: 
             page.evaluate(js)
         if pre_capture_js:
             page.wait_for_timeout(SETTLE_MS)
+        wait_layout_stable(lambda: page.evaluate(LAYOUT_SIG_JS), page.wait_for_timeout)
         dom = page.evaluate(DOM_EXTRACT_JS)
         shot_rel = Path(screen.id) / f"{browser_name}_{vp.name}.png"
         shot_abs = out_dir / shot_rel
