@@ -17,3 +17,12 @@ def test_gives_up_on_endless_motion_without_failing():
     waits = []
     assert wait_layout_stable(lambda: f"y={next(n)}", waits.append, interval_ms=100, max_ms=500) is False
     assert sum(waits) <= 500
+
+
+def test_screenshot_turns_off_will_change_layers():
+    # 2026-12-11 먹은만큼 확인창: 버튼이 will-change: scale 레이어라 페이지를 열 때마다 두 가지로 그려짐(10회 중 8:2)
+    # → 촬영 순간에만 will-change를 끄면 10/10 같음. 화면 내용·위치는 그대로(그리는 방식만 고정).
+    import inspect
+    from autouiqa.collect import browser
+    assert "will-change: auto !important" in browser.SCREENSHOT_STYLE
+    assert "style=SCREENSHOT_STYLE" in inspect.getsource(browser)
