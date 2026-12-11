@@ -92,6 +92,8 @@ python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 2026-12-10, 390px 모바일 에뮬레이션(Chromium·WebKit — 실제 Safari·실기기 아님): 12종 모두 적용된 곳에서 검출(14/14, 기획서 문구 6/6), 주입한 곳 밖의 새 결과 0건.
 이 숫자는 **검사가 노리는 결함을 그 모양대로 넣었을 때** 잡히는지일 뿐이라, 실제 서비스 결함 탐지율이 아닙니다. 더 미묘한 경우(예: 색 차이 11 수준의 시각 변화는 앞선 측정에서 놓침)는 이 표에 없습니다. 상세: docs/changes/2026-12-10_benchmark.md
 
+실측 결과 모음(비용·오탐·표본·한계): [docs/RESULTS.md](docs/RESULTS.md)
+
 결과: `report.html`(결함 묶음·증빙 이미지·검사 범위표), `defects.json`, `checks.json`. 증빙 이미지는 원본 스크린샷을 수정하지 않고 별도 파일로 만듭니다.
 
 ## 계획
