@@ -74,8 +74,9 @@ python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각> --dry-run 
 python -m autouiqa ai-review projects\myapp\config.yaml runs\<시각>             # ai.enabled + send_external 필요
 ```
 2026-12-10 첫 실제 호출(gemini-3.8-flash, 자체 앱, 8회, 토큰 기준 13.6원): **판정 보조로는 아직 쓸모가 작습니다.** 일부러 바꾼 글자 색(실제 결함) 5건 중 "결함 가능성 높음" 0건 — 변화는 정확히 설명했지만 4건 "판단 어려움", 1건 "의도된 것"(틀림). 같은 종류의 명도 대비 항목 두 개에 반대 의견을 냈고, 이미지에 없는 근거("디자인 시스템 규격에 맞춰")를 쓴 경우도 있었습니다. 표본이 작아 일반화는 못 하며, 상세는 docs/changes/2026-12-10_ai-first-real-run.md.
-Figma 스냅샷에 프레임 이미지(`image`)가 있으면 "시안 | 실제"를 나란히 보냅니다. 자체 앱(먹은만큼) 시안으로 해 보니 시안이 실제 앱과 많이 달라 AI가 그 차이에 끌려가 색 변화를 놓쳤습니다(2건, docs/changes/2026-12-11_ai-design-pair.md) — 시안이 최신일 때만 의미가 있습니다. 실제 앱 기준으로 다시 그린 시안으로는 같은 결함 2건을 모두 "결함 가능성 높음"으로 봤습니다(2건뿐, 정상 화면 오탐은 미측정).
+Figma 스냅샷에 프레임 이미지(`image`)가 있으면 "시안 | 실제"를 나란히 보냅니다. 자체 앱(먹은만큼) 시안으로 해 보니 시안이 실제 앱과 많이 달라 AI가 그 차이에 끌려가 색 변화를 놓쳤습니다(2건, docs/changes/2026-12-11_ai-design-pair.md) — 시안이 최신일 때만 의미가 있습니다. 실제 앱 기준으로 다시 그린 시안으로는 같은 결함 2건을 모두 "결함 가능성 높음"으로 봤습니다(2건뿐). 정상 화면 확인 필요 5건(전부 글자 굵기 차이)에는 5건 모두 "의도된 것으로 보임"(오탐 0, 8.5원) — 같은 종류뿐이고 근거 4건이 규칙 메시지 문구를 따라 해 메시지에 기댔을 수 있음(docs/changes/2026-12-11_ai-normal-false-positive.md).
 시안이 오래됐을 때를 위해 디자인 비교는 기준 화면과 함께 봅니다: 기준 화면 승인 때부터 같은 값으로 달랐던 항목은 "알려진 차이"(확인 필요)로 낮추고, 새로 생기거나 값이 바뀐 차이만 FAIL. 먹은만큼에서 정상 화면 디자인 FAIL 20→0, 제목 색을 바꾼 화면은 그 2건만 FAIL(docs/changes/2026-12-11_design-known-diff.md).
+같은 글자가 여러 개(목록의 '수정' 버튼 등)면 시안 레이어 수와 화면 요소 수가 같을 때만 읽는 순서대로 짝지어 FAIL까지 냅니다. 수가 다르면 짝을 알 수 없어 확인 필요로만 둡니다. 먹은만큼 6화면에서 버튼 색을 바꾼 결함 FAIL 1→9, 정상 화면 FAIL 0 유지(docs/changes/2026-12-11_design-repeated-text-order.md).
 
 Android(Phase 6): adb로 연결된 기기·에뮬레이터에 **지금 떠 있는 화면**의 스크린샷과 UI 계층(uiautomator)을 받아 웹과 같은 형식으로 바꾸고, 기존 검사(기획서 문구·깨진 문자·터치 영역·시각 회귀 등)를 그대로 돌립니다. 화면을 누르거나 입력하지 않습니다 — 화면 이동은 사람이 하거나 기존 Appium 시나리오로.
 ```powershell
@@ -83,7 +84,7 @@ python -m autouiqa collect-android projects\myapp\config.yaml --screen home --ou
 python -m autouiqa collect-android projects\myapp\config.yaml --screen detail --run runs\<시각>   # 같은 실행에 추가
 python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 ```
-좌표는 dp(기기 픽셀 ÷ 밀도)로 저장. 웹 전용 값(계산 스타일·이미지 원본 크기·axe)은 없어 해당 검사는 "해당 없음". 에뮬레이터(Android 16) 설정 화면 1개로만 확인했고 실기기·실제 앱은 아직입니다.
+좌표는 dp(기기 픽셀 ÷ 밀도)로 저장. 웹 전용 값(계산 스타일·이미지 원본 크기·axe)은 없어 해당 검사는 "해당 없음". 에뮬레이터(Android 16) 설정 화면 1개와 실기기(갤럭시 A32)의 컬리 앱으로 확인했습니다. 실기기에서는 앱을 켤 때 뜨는 광고 팝업, 잠금화면, 자동으로 넘어가는 배너 때문에 엉뚱한 화면을 검사하던 문제를 찾아 "검사 안 함(BLOCKED)"으로 막았습니다. 팝업 없는 실제 화면의 검사 결과는 아직 없습니다.
 
 ## 벤치마크 (일부러 넣은 결함 기준)
 `scripts/bench.py`가 자체 앱 3개(먹은만큼·오늘뭐입지·얼마까지, 화면 7개)를 띄워 정상 수집 → 기준 화면 승인 → 결함 12종을 **런타임에 주입**(앱 레포는 수정 안 함)해 다시 수집·검사합니다. 결함 위치에 표시를 달아, 기대한 검사가 **그 위치를** 지목해야 검출로 셉니다. 정상 화면에 이미 있던 결과는 빼고 셉니다.
@@ -95,4 +96,4 @@ python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 
 ## 계획
 Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱. 전부 1차 구현됨.
-남은 것: Figma 시안 최신화(먹은만큼 2개 화면만 실제 앱 기준으로 추가 — 정상 앱 디자인 FAIL 20→4, 승인 후 0, docs/changes/2026-12-11_figma-refresh.md), AI 의견 정확도 측정(표본 확대)·요청 문구 개선, Android 실기기·실제 앱 확인, iOS(맥 필요 — 미착수).
+남은 것: Android 실기기에서 팝업 없는 실제 앱 화면 검사, AI 의견 정확도(표본 확대·메시지 없이 이미지만 보낸 비교), iOS(맥 필요 — 미착수). 먹은만큼 Figma 시안은 8화면 모두 실제 앱 기준으로 추가함(docs/changes/2026-12-11_mgmk-figma-6screens.md).
