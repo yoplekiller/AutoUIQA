@@ -71,8 +71,9 @@ def gemini_provider(model: str, api_key: str, post: Callable[[str, dict, dict], 
                 "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
         try:
             data = send(url, {"x-goog-api-key": api_key}, body)  # 키는 헤더로만(주소·로그에 안 남김)
-        except Exception as e:  # 키가 메시지에 섞여 나오지 않게 종류만
-            raise AIError(f"Gemini 호출 실패: {type(e).__name__}") from None
+        except Exception as e:  # 키가 메시지에 섞여 나오지 않게 종류와 HTTP 상태 코드만
+            code = getattr(e, "code", None)
+            raise AIError(f"Gemini 호출 실패: {type(e).__name__}" + (f" {code}" if isinstance(code, int) else "")) from None
         usage = data.get("usageMetadata", {})
         try:
             text = data["candidates"][0]["content"]["parts"][0]["text"]
