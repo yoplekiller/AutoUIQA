@@ -313,6 +313,54 @@ def _known_color_tolerance(results: list[CheckResult], base_cap: Capture | None,
     return out
 
 
+WHOLE_SCREEN_FRAC = 0.25  # 정상 이미지와 픽셀이 다른 비율이 이보다 크면 '화면 전체가 바뀜'(덮개·압축·저해상도 등)
+WHOLE_SCREEN_PIXEL = 8
+
+
+def whole_screen_change(run_dir: Path, masks: list[BBox], dpr: float) -> float | None:
+    """오류 이미지(처리용 사본)와 정상 이미지가 픽셀 단위로 다른 비율(0~1). 정상 이미지가 없으면 None."""
+    bp = run_dir / "baseline.png"
+    if not bp.exists():
+        return None
+    with Image.open(run_dir / "original.png") as im:
+        cur = im.convert("RGB")
+    with Image.open(bp) as im:
+        base = im.convert("RGB")
+    if cur.size != base.size:
+        cur = cur.resize(base.size, Image.BOX)
+        dpr = dpr * base.width / Image.open(run_dir / "original.png").width
+    diff = np.abs(np.asarray(cur, np.int16) - np.asarray(base, np.int16)).max(axis=2) > WHOLE_SCREEN_PIXEL
+    for m in masks:
+        diff[int(m.y * dpr):int((m.y + m.height) * dpr), int(m.x * dpr):int((m.x + m.width) * dpr)] = False
+    return float(diff.mean())
+
+
+def _baseline_color_guard(results: list[CheckResult], base_cap: Capture | None, cfg: ProjectConfig,
+                          frac: float | None) -> list[CheckResult]:
+    """정상 이미지가 있을 때 글자색 FAIL을 확정하는 추가 조건(2026-12-11 벤치마크 오탐 7건에서).
+    1) 화면 대부분이 정상 이미지와 다르면(덮개·압축·저해상도) 색·글자 FAIL은 확인 필요로 — 추정값 자체가 틀어짐
+    2) 같은 자리의 정상 이미지 추정 색과의 차이도 허용치를 넘어야 FAIL — 시안과의 차이가 경계값을 살짝 넘는 것은 확인 필요"""
+    if base_cap is None:
+        return results
+    from autouiqa.checks.design import delta_e, parse_css_color
+    tol = cfg.tolerances.color_delta_e
+    out = []
+    for r in results:
+        if r.status == "FAIL" and frac is not None and frac > WHOLE_SCREEN_FRAC and r.check_id.startswith(("DESIGN-", "SPEC-")):
+            r = r.model_copy(update={"status": "REVIEW_REQUIRED", "confidence": "low",
+                                     "message": f"{r.message} — 화면 대부분({frac:.0%})이 정상 이미지와 다름(덮개·압축·저해상도 가능), 확정 안 함"})
+        elif r.status == "FAIL" and r.check_id == "DESIGN-COLOR" and r.bbox is not None and r.actual:
+            near = [e for e in base_cap.elements if e.bbox and _iou(e.bbox, r.bbox) >= 0.3 and e.styles.get("color")]
+            if near:
+                e = max(near, key=lambda e: _iou(e.bbox, r.bbox))
+                ca, cb = parse_css_color(r.actual), parse_css_color(e.styles["color"])
+                if ca and cb and delta_e(ca, cb) <= tol:
+                    r = r.model_copy(update={"status": "REVIEW_REQUIRED", "confidence": "low",
+                                             "message": f"{r.message} — 정상 이미지와의 색 차이 ΔE {delta_e(ca, cb):.1f}(허용치 {tol:g} 안), 경계값이라 확정 안 함"})
+        out.append(r)
+    return out
+
+
 def _image_wording(r: CheckResult) -> CheckResult:
     """디자인 '알려진 차이' 문구를 이미지 분석에 맞게(여기서 기준은 승인한 기준 화면이 아니라 입력한 정상 이미지)."""
     m = r.message.replace("[기준 화면 승인 때부터 있던 차이]", "[정상 이미지에도 있던 차이]") \
@@ -441,6 +489,8 @@ def analyze_image(job: ImageJob, out_root: Path, ocr: OcrFn, run_id: str | None 
         design = _missing_guard(design, job, changed, base_cap is not None, cap, rel)
         results += _ocr_guard(design, changed, base_cap)
         results += visual
+        frac = whole_screen_change(run_dir, list(cap.masked_regions), cap.viewport.device_scale_factor)
+        results = _baseline_color_guard(results, base_cap, cfg, frac)
         results = regroup_same_cause(merge_same_spot(results))
         results += _not_applicable(cap, rel)
 
