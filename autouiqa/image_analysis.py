@@ -319,6 +319,53 @@ def _image_wording(r: CheckResult) -> CheckResult:
     return r if m == r.message else r.model_copy(update={"message": m})
 
 
+def _iou(a: BBox, b: BBox) -> float:
+    ix = max(0.0, min(a.x + a.width, b.x + b.width) - max(a.x, b.x))
+    iy = max(0.0, min(a.y + a.height, b.y + b.height) - max(a.y, b.y))
+    inter = ix * iy
+    union = a.width * a.height + b.width * b.height - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _cover(small: BBox, big: BBox) -> float:
+    """small 넓이 중 big 안에 든 비율(작은 변화 영역이 글자 상자 안에 있는지)."""
+    ix = max(0.0, min(small.x + small.width, big.x + big.width) - max(small.x, big.x))
+    iy = max(0.0, min(small.y + small.height, big.y + big.height) - max(small.y, big.y))
+    a = small.width * small.height
+    return ix * iy / a if a > 0 else 0.0
+
+
+def merge_same_spot(results: list[CheckResult], min_iou: float = 0.3) -> list[CheckResult]:
+    """같은 자리의 시각 비교(VISUAL-DIFF) 확인 필요는 그 자리의 기획서·시안 결과와 같은 원인 → 따로 결함으로 세지 않고
+    그 결과의 근거(BASELINE)로 붙인다. 겹치는 결과가 없으면 그대로 둔다(독립된 결함)."""
+    anchors = [r for r in results if r.bbox is not None and r.status in ("FAIL", "REVIEW_REQUIRED", "SOURCE_CONFLICT")
+               and r.check_id in ("SPEC-TEXT", "DESIGN-TEXT", "DESIGN-COLOR", "DESIGN-POSITION")]
+    out, extra = [], {}
+    for r in results:
+        if r.check_id == "VISUAL-DIFF" and r.status == "REVIEW_REQUIRED" and r.bbox is not None:
+            g = _grow(r.bbox, 2)
+            hit = max(anchors, key=lambda a: _cover(g, a.bbox), default=None)
+            if hit is not None and (_cover(g, hit.bbox) >= 0.5 or _iou(hit.bbox, g) >= min_iou):
+                extra.setdefault(id(hit), []).append(Evidence(type="BASELINE", ref="visual-diff", quote=r.message))
+                continue
+        out.append(r)
+    return [r.model_copy(update={"evidence": r.evidence + extra[id(r)]}) if id(r) in extra else r for r in out]
+
+
+def regroup_same_cause(results: list[CheckResult]) -> list[CheckResult]:
+    """같은 글자·같은 기대값·같은 실제값의 시안 차이(예: 목록의 '수정' 4개가 모두 같은 색으로 바뀜)는
+    스타일 하나가 원인일 가능성이 커 한 결함(위치 여러 곳)으로 묶는다. 값이 하나라도 다르면 따로 둔다."""
+    import hashlib as _h
+    out = []
+    for r in results:
+        if r.check_id in ("DESIGN-COLOR", "DESIGN-TEXT") and r.status in ("FAIL", "REVIEW_REQUIRED") and r.actual:
+            label = r.message.split("'")[1] if r.message.count("'") >= 2 else ""
+            key = "|".join([r.check_id, r.screen_id, r.status, label, r.expected or "", r.actual])
+            r = r.model_copy(update={"fingerprint": _h.sha1(key.encode("utf-8")).hexdigest()[:16]})
+        out.append(r)
+    return out
+
+
 def _write_json(path: Path, obj) -> None:
     path.write_text(obj.model_dump_json(indent=1) if hasattr(obj, "model_dump_json") else json.dumps(obj, ensure_ascii=False, indent=1),
                     encoding="utf-8")
@@ -391,6 +438,7 @@ def analyze_image(job: ImageJob, out_root: Path, ocr: OcrFn, run_id: str | None 
         design = _missing_guard(design, job, changed, base_cap is not None, cap, rel)
         results += _ocr_guard(design, changed, base_cap)
         results += visual
+        results = regroup_same_cause(merge_same_spot(results))
         results += _not_applicable(cap, rel)
 
     counts: dict[str, int] = {}

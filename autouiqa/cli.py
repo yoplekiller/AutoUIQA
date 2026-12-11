@@ -158,7 +158,6 @@ def _cmd_analyze_image(args) -> int:
     from autouiqa.collect.image import ImageMeta
     from autouiqa.image_analysis import ImageJob, analyze_image, figma_node_from
     from autouiqa.ocr import OcrError, fake_ocr, windows_ocr
-    from autouiqa.report.build import build_report
     steps = []
     if args.steps_file:
         steps = [ln.strip() for ln in Path(args.steps_file).read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -180,8 +179,11 @@ def _cmd_analyze_image(args) -> int:
         return 2
     print(f"분석 완료: {run_dir}")
     print(dump_summary(report))
-    html_path, defects = build_report(run_dir)
-    _print_report(html_path, defects)
+    from autouiqa.report.image_report import finalize_image_report
+    done = finalize_image_report(run_dir)
+    _print_report(done["html"], done["defects"])
+    files = [v for k, v in done["images"].items() if k != "note" and v]
+    print(f"  표시 이미지: {', '.join(files) if files else done['images'].get('note')}")
     print("  ※ 글자는 OCR로 읽은 값입니다(오독 가능). 이미지로 확인할 수 없는 항목은 '해당 없음'으로 남깁니다.")
     return 1 if report.counts.get("FAIL") else 0
 
