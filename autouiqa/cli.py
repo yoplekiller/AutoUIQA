@@ -179,6 +179,21 @@ def _cmd_analyze_image(args) -> int:
         return 2
     print(f"분석 완료: {run_dir}")
     print(dump_summary(report))
+    if args.ai or args.ai_dry_run:
+        from autouiqa.ai.image_review import ImageAIOptions, plan_image_ai, run_image_ai
+        from autouiqa.ai.review import AIError
+        opts = ImageAIOptions(provider=args.ai_provider, model=args.ai_model, allow_external=args.ai_allow_external,
+                              max_calls=args.ai_max_calls, daily_cap_krw=args.ai_daily_cap_krw)
+        p = plan_image_ai(run_dir, opts)
+        print(f"  AI 계획: 대상 {p['targets']}건 · 최대 호출 {p['calls_max']}회 · 최대 추정 {p['est_cost_krw_max']}원 "
+              f"(오늘 누적 {p['spent_today_krw']}원 / 상한 {p['daily_cap_krw']}원) · 보내는 것: {p['sends']}")
+        if args.ai and not args.ai_dry_run:
+            try:
+                u = run_image_ai(run_dir, opts)
+                print(f"  AI: 호출 {u['calls']}회 · 캐시 {u['cache_hits']}회 · 실패 {u['errors']}회 · 추정 {u['est_cost_krw']}원 "
+                      f"({u['cost_note']}) — 판정은 바뀌지 않음")
+            except AIError as e:
+                print(f"  AI 사용 안 함: {e} — 규칙 결과만 씀")
     from autouiqa.report.image_report import finalize_image_report
     done = finalize_image_report(run_dir)
     _print_report(done["html"], done["defects"])
@@ -417,6 +432,13 @@ def main(argv: list[str] | None = None) -> int:
                    ("--env", "테스트 환경(dev/stage/prod 등)"), ("--app-version", "앱·빌드 버전"),
                    ("--description", "오류 설명"), ("--preconditions", "사전 조건")]:
         p_img.add_argument(opt, help=f"{h} — 없으면 리포트에 '미확인'")
+    p_img.add_argument("--ai", action="store_true", help="확인 필요 항목에 AI 참고 의견(기본 꺼짐, 판정은 안 바뀜)")
+    p_img.add_argument("--ai-dry-run", action="store_true", help="AI 호출 수·추정 비용만 보여 주고 호출 안 함")
+    p_img.add_argument("--ai-provider", choices=["mock", "gemini"], default="mock")
+    p_img.add_argument("--ai-model", help="gemini 모델명(필수)")
+    p_img.add_argument("--ai-allow-external", action="store_true", help="외부 AI로 잘라낸 이미지 전송을 허용(gemini 필수)")
+    p_img.add_argument("--ai-max-calls", type=int, default=5, help="분석 1회당 최대 호출 수(기본 5)")
+    p_img.add_argument("--ai-daily-cap-krw", type=float, default=100.0, help="하루 추정 비용 상한(원, 기본 100)")
     p_img.add_argument("--steps-file", help="재현 절차(한 줄에 한 단계). 없으면 재현 절차를 만들지 않음")
     p_img.add_argument("--ocr-json", help=argparse.SUPPRESS)  # 시험용: OCR 대신 JSON
     p_img.add_argument("--baseline-ocr-json", help=argparse.SUPPRESS)
