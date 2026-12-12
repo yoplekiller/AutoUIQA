@@ -85,7 +85,7 @@ python -m autouiqa collect-android projects\myapp\config.yaml --screen home --ou
 python -m autouiqa collect-android projects\myapp\config.yaml --screen detail --run runs\<시각>   # 같은 실행에 추가
 python -m autouiqa check projects\myapp\config.yaml runs\<시각>
 ```
-좌표는 dp(기기 픽셀 ÷ 밀도)로 저장. 웹 전용 값(계산 스타일·이미지 원본 크기·axe)은 없어 해당 검사는 "해당 없음". 에뮬레이터(Android 16) 설정 화면 1개와 실기기(갤럭시 A32)의 컬리 앱으로 확인했습니다. 실기기에서는 앱을 켤 때 뜨는 광고 팝업, 잠금화면, 자동으로 넘어가는 배너 때문에 엉뚱한 화면을 검사하던 문제를 찾아 "검사 안 함(BLOCKED)"으로 막았습니다. 팝업 없는 실제 화면의 검사 결과는 아직 없습니다.
+좌표는 dp(기기 픽셀 ÷ 밀도)로 저장. 웹 전용 값(계산 스타일·이미지 원본 크기·axe)은 없어 해당 검사는 "해당 없음". 에뮬레이터(Android 16) 설정 화면 1개와 실기기(갤럭시 A32)의 컬리 앱으로 확인했습니다. 실기기에서는 앱을 켤 때 뜨는 광고 팝업, 잠금화면, 자동으로 넘어가는 배너 때문에 엉뚱한 화면을 검사하던 문제를 찾아 "검사 안 함(BLOCKED)"으로 막았습니다. 2026-12-12: 설정에 적은 글자와 정확히 같은 버튼만 누르는 방식으로 팝업 '닫기'와 배너 '일시정지'를 자동으로 누르게 했고(`android_dismiss_labels`, `android_pause_labels` — 같은 팝업의 '지금 가입하고 쿠폰 받기'는 안 누름), 컬리 홈은 배너를 멈춰도 화면이 idle이 되지 않아 Appium으로 계층을 받는 옵션(`android_appium_url`)을 추가했습니다. 실기기 컬리 홈 첫 실제 검사: PASS 31 · 해당 없음 6 · 확인 필요 1('컬리멤버스'가 첫 화면에 없음 — 스크롤 아래 문구로 보임, 미확인).
 
 ## 오류 이미지 분석 (Defect Image Analysis, 2026-12-11)
 사람이 캡처한 오류 스크린샷 한 장을 분석해 결함 위치 표시 이미지와 Jira 형식 리포트를 만듭니다. 브라우저·앱에 접근하지 않습니다.
@@ -129,4 +129,4 @@ python -m autouiqa analyze-image error.png --baseline normal.png --design figma-
 
 ## 계획
 Phase 1 수집기·텍스트/레이아웃/이미지 규칙 검사·증빙·HTML 리포트 → Phase 2 Figma 비교 → Phase 3 시각 회귀·반응형·접근성 → Phase 4 AI 보조 → Phase 5 AutoTC·DefectLens 연동 → Phase 6 네이티브 앱. 전부 1차 구현됨.
-남은 것: Android 실기기에서 팝업 없는 실제 앱 화면 검사, AI 의견 정확도(표본 확대·메시지 없이 이미지만 보낸 비교), iOS(맥 필요 — 미착수). 먹은만큼 Figma 시안은 8화면 모두 실제 앱 기준으로 추가함(docs/changes/2026-12-11_mgmk-figma-6screens.md).
+남은 것: Android 실기기 컬리 홈 외 화면(스크롤 아래·다른 탭), AI 의견 정확도(표본 확대·메시지 없이 이미지만 보낸 비교), iOS(맥 필요 — 미착수). 먹은만큼 Figma 시안은 8화면 모두 실제 앱 기준으로 추가함(docs/changes/2026-12-11_mgmk-figma-6screens.md).

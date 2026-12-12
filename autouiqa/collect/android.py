@@ -3,6 +3,8 @@
 
 원칙
 - 읽기 전용: 화면을 누르거나 입력하지 않는다. 사람이(또는 기존 Appium 시나리오가) 화면을 띄워 두면 그 상태를 찍기만.
+  예외(2026-12-12): 설정 android_dismiss_labels에 적은 글자와 정확히 같은 팝업 버튼(예: 광고 '닫기')만 누른다 —
+  검사할 앱의 팝업일 때만, 차단 단어가 든 글자는 목록에 있어도 안 누름, 최대 3번. AI가 고르지 않는다.
 - 좌표: uiautomator bounds는 기기 픽셀 → density(dpi/160)로 나눠 dp(웹 CSS px에 해당)로 저장, dpr=density.
 - 실기기/에뮬레이터 구분(ro.kernel.qemu)을 emulated에 기록. 기기 모델·OS 버전은 기기가 알려 주는 값만.
 - 웹 전용 값(계산 스타일·스크롤 폭·이미지 원본 크기)은 없음 → 그 값이 필요한 검사는 NOT_APPLICABLE이 되도록 비워 둠.
@@ -18,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 
 from autouiqa.collect.safety import mask_sensitive
-from autouiqa.models import Capture
+from autouiqa.models import Capture, StepLog
 
 _BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 CLICKABLE_ROLE = "button"
@@ -112,7 +114,93 @@ def overlay_reason(xml_text: str, width_px: int, height_px: int) -> str | None:
               if n.get("clickable") == "true" and (n.get("text") or n.get("content-desc"))]
     btn = ", ".join(f"'{mask_sensitive(t)[:20]}'" for t in labels[:3]) or "없음"
     return (f"화면 위에 팝업·대화상자가 떠 있어 아래 화면을 읽을 수 없음(맨 위 창 {x1 - x0}×{y1 - y0}px, 버튼 {btn}) "
-            "— 도구는 누르지 않으니 사람이 닫고 다시 수집")
+            "— 사람이 닫고 다시 수집하거나, 닫는 버튼 글자를 설정 android_dismiss_labels에 넣으면 자동으로 닫음")
+
+
+def label_tap_target(xml_text: str, labels: list[str], expected_package: str | None,
+                     blocked_words: list[str]) -> tuple[str, int, int] | None:
+    """누를 버튼 (글자, 중심 x px, 중심 y px). 설정 글자와 정확히 같을 때만(부분 일치 X — '오늘 하루 보지 않기'처럼
+    앱 상태를 바꾸는 버튼을 잘못 누르지 않게), 맨 위 창이 검사할 앱일 때만(시스템·다른 앱 대화상자는 안 누름).
+    글자가 누를 수 없는 아이콘에 붙고 누르는 영역은 부모인 경우(2026-12-12 컬리 배너 '일시정지')도 → 누를 수 있는 조상이 있을 때만."""
+    from autouiqa.collect.safety import blocked_action
+    if not labels or not expected_package:
+        return None
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    top = root.find("node")
+    if top is None or top.get("package") != expected_package:
+        return None
+    wanted = {w.strip() for w in labels if w.strip()}
+
+    def walk(n, clickable_above):
+        for c in n.findall("node"):
+            label = (c.get("text") or c.get("content-desc") or "").strip()
+            clickable = c.get("clickable") == "true"
+            if label in wanted and (clickable or clickable_above) and not blocked_action(label, blocked_words):
+                m = _BOUNDS.match(c.get("bounds", ""))
+                if m:
+                    x0, y0, x1, y1 = (int(v) for v in m.groups())
+                    return label, (x0 + x1) // 2, (y0 + y1) // 2
+            found = walk(c, clickable_above or clickable)
+            if found:
+                return found
+        return None
+    return walk(root, False)
+
+
+def popup_dismiss_target(xml_text: str, labels: list[str], expected_package: str | None,
+                         blocked_words: list[str]) -> tuple[str, int, int] | None:
+    """팝업 닫기 버튼 — label_tap_target과 같은 규칙(호출하는 쪽이 팝업이 떠 있을 때만 부름)."""
+    return label_tap_target(xml_text, labels, expected_package, blocked_words)
+
+
+def appium_to_uiautomator(xml_text: str) -> str:
+    """Appium(UiAutomator2) page source는 태그가 클래스 이름(<android.widget.TextView class=...>) →
+    uiautomator dump와 같은 <node class=...> 형식으로 바꿔 기존 파싱·검사를 그대로 씀."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise AndroidError(f"Appium 화면 구조 읽기 실패: {e}") from e
+    for el in root.iter():
+        if el is not root:
+            el.set("class", el.get("class") or el.tag)
+            el.tag = "node"
+    return ET.tostring(root, encoding="unicode")
+
+
+class AppiumHierarchy:
+    """uiautomator dump는 화면이 멈출(idle) 때까지 기다림 → 계속 움직이는 화면(2026-12-12 컬리 홈, 배너를 멈춰도)은 못 받음.
+    설정 android_appium_url이 있으면 Appium 세션을 열어 idle을 기다리지 않고(waitForIdleTimeout=0) 계층을 받음.
+    앱을 새로 켜거나 데이터를 지우지 않음(noReset, autoLaunch 끔). Appium 서버는 사람이 켜 둠."""
+
+    def __init__(self, url: str, serial: str | None):
+        try:
+            from appium import webdriver
+            from appium.options.android import UiAutomator2Options
+        except ImportError as e:
+            raise AndroidError("android_appium_url을 쓰려면 Appium-Python-Client 설치 필요(pip install Appium-Python-Client)") from e
+        o = UiAutomator2Options()
+        if serial:
+            o.udid = serial
+        o.no_reset = True
+        o.auto_launch = False
+        o.set_capability("appium:waitForIdleTimeout", 0)
+        try:
+            self.driver = webdriver.Remote(url, options=o)
+            self.driver.update_settings({"waitForIdleTimeout": 0})
+        except Exception as e:  # 서버 꺼짐·기기 없음 등
+            raise AndroidError(f"Appium 연결 실패({url}): {str(e).splitlines()[0][:200]} — appium 서버를 켰는지 확인") from e
+
+    def fetch(self) -> str:
+        return appium_to_uiautomator(self.driver.page_source)
+
+    def close(self):
+        try:
+            self.driver.quit()
+        except Exception:
+            pass
 
 
 def _adb(adb: str, serial: str | None, *args, binary: bool = False, timeout: int = 30, with_stderr: bool = False):
@@ -194,14 +282,56 @@ def dump_hierarchy(run, tries: int = 3, wait: float = 1.0) -> str:
 
 
 def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, serial: str | None = None,
-                    state: str | None = None, expected_package: str | None = None) -> Capture:
+                    state: str | None = None, expected_package: str | None = None,
+                    dismiss_labels: list[str] | None = None, blocked_words: list[str] | None = None,
+                    pause_labels: list[str] | None = None, appium_url: str | None = None) -> Capture:
     started, t0 = datetime.now().astimezone().isoformat(timespec="seconds"), time.perf_counter()
     info = device_info(adb, serial)
-    def fetch_xml():
-        return dump_hierarchy(lambda *a: _adb(adb, serial, *a, timeout=60, with_stderr=a[:2] == ("shell", "uiautomator")))
+    appium = AppiumHierarchy(appium_url, serial) if appium_url else None
 
-    xml_text, png, unstable = stable_snapshot(
-        fetch_xml, lambda: _adb(adb, serial, "exec-out", "screencap", "-p", binary=True))
+    def fetch_xml():
+        if appium:
+            return appium.fetch()
+        return dump_hierarchy(lambda *a: _adb(adb, serial, *a, timeout=60, with_stderr=a[:2] == ("shell", "uiautomator")))
+    try:
+        return _capture_android(adb, screen_id, screen_name, out_dir, serial, state, expected_package, dismiss_labels,
+                                blocked_words, pause_labels, info, started, t0, fetch_xml)
+    finally:
+        if appium:
+            appium.close()
+
+
+def _capture_android(adb, screen_id, screen_name, out_dir, serial, state, expected_package, dismiss_labels,
+                     blocked_words, pause_labels, info, started, t0, fetch_xml) -> Capture:
+
+    def snap():
+        return stable_snapshot(fetch_xml, lambda: _adb(adb, serial, "exec-out", "screencap", "-p", binary=True))
+
+    xml_text, png, unstable = snap()
+    steps: list[StepLog] = []
+    for _ in range(3):  # 팝업이 연달아 뜨는 경우까지, 무한히 누르지 않게 3번까지
+        if unstable or not overlay_reason(xml_text, info["width_px"], info["height_px"]):
+            break
+        target = popup_dismiss_target(xml_text, dismiss_labels or [], expected_package, blocked_words or [])
+        if not target:
+            break
+        label, x, y = target
+        _adb(adb, serial, "shell", "input", "tap", str(x), str(y))
+        steps.append(StepLog(index=len(steps), action="tap", target=label, status="OK",
+                             detail=f"팝업 버튼 자동 닫기({x},{y}px, 설정 android_dismiss_labels)"))
+        time.sleep(1.5)
+        xml_text, png, unstable = snap()
+    # 자동재생 배너 등: 설정한 멈춤 버튼 글자가 보이면 한 번만 누름(누른 뒤엔 '재생'으로 바뀌어 다시 안 누름).
+    # 배너가 돌면 앞뒤 계층이 달라 stable_snapshot이 '화면이 계속 바뀜'으로 막음 → 멈춘 뒤 다시 찍음.
+    if pause_labels and not overlay_reason(xml_text, info["width_px"], info["height_px"]):
+        target = label_tap_target(xml_text, pause_labels, expected_package, blocked_words or [])
+        if target:
+            label, x, y = target
+            _adb(adb, serial, "shell", "input", "tap", str(x), str(y))
+            steps.append(StepLog(index=len(steps), action="tap", target=label, status="OK",
+                                 detail=f"자동재생 멈춤({x},{y}px, 설정 android_pause_labels)"))
+            time.sleep(1.5)
+            xml_text, png, unstable = snap()
     if not png.startswith(b"\x89PNG"):
         raise AndroidError("스크린샷이 PNG가 아님(기기 잠금·보안 화면일 수 있음)")
     pkg = re.search(r'package="([^"]+)"', xml_text)
@@ -223,7 +353,7 @@ def capture_android(adb: str, screen_id: str, screen_name: str, out_dir: Path, s
         "title": mask_sensitive(screen_name), "lang": None,
         "document": {"scroll_width": vw, "scroll_height": vh, "client_width": vw, "inner_width": vw,
                      "inner_height": vh, "device_pixel_ratio": d},
-        "elements": elements, "started_at": started, "duration_sec": round(time.perf_counter() - t0, 2),
+        "elements": elements, "steps": [s.model_dump() for s in steps], "started_at": started, "duration_sec": round(time.perf_counter() - t0, 2),
     })
 
 
@@ -266,7 +396,9 @@ def collect_android(config, screen_id: str, out_root: Path, run_dir: Path | None
     if rel in manifest.captures:
         raise AndroidError(f"이 실행에 이미 '{screen_id}' 화면이 있음 — 새 실행으로 수집")
     cap = capture_android(adb, screen.id, screen.name, run_dir, serial=serial, state=screen.state,
-                          expected_package=config.android_package)
+                          expected_package=config.android_package, dismiss_labels=config.android_dismiss_labels,
+                          blocked_words=config.safety.blocked_action_words, pause_labels=config.android_pause_labels,
+                          appium_url=config.android_appium_url)
     (run_dir / rel).write_text(cap.model_dump_json(indent=1), encoding="utf-8")
     manifest.captures.append(rel)
     manifest.counts[cap.status] = manifest.counts.get(cap.status, 0) + 1

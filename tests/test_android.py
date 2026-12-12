@@ -143,3 +143,103 @@ def test_lock_screen_or_other_app_is_blocked_not_checked():
     cfg = ProjectConfig.model_validate({"name": "a", "base_url": "https://a.com", "android_package": "com.dbs.kurly.m2",
                                         "screens": [{"id": "h", "name": "홈", "url": "/"}]})
     assert cfg.android_package == "com.dbs.kurly.m2"
+
+
+# 2026-12-12: 컬리 앱은 켤 때마다 광고 팝업('닫기' 하나)이 떠서 매번 사람이 닫아야 했음 →
+# 설정에 적은 글자와 정확히 같은 버튼만, 검사할 앱의 팝업일 때만 누름(AI가 고르지 않음, 차단 단어는 목록에 있어도 안 누름).
+POPUP = """<hierarchy rotation="0"><node class="android.widget.FrameLayout" bounds="[91,587][989,1766]" text="" resource-id="" content-desc="" clickable="false" checkable="false" package="com.dbs.kurly.m2">
+  <node class="android.widget.Button" bounds="[789,1629][957,1755]" text="닫기" resource-id="android:id/button1" content-desc="" clickable="true" checkable="false"/>
+  <node class="android.widget.Button" bounds="[100,1629][400,1755]" text="오늘 하루 보지 않기" resource-id="" content-desc="" clickable="true" checkable="false"/>
+</node></hierarchy>"""
+
+# 전체 화면 앱에도 content-desc '닫기' 버튼이 있음 → 팝업이 없을 때는 누르면 안 됨
+XML_PKG = XML.replace("com.example.app", "com.dbs.kurly.m2")
+
+
+def test_popup_dismiss_target_exact_label_only():
+    from autouiqa.collect.android import popup_dismiss_target
+    assert popup_dismiss_target(POPUP, ["닫기"], "com.dbs.kurly.m2", ["결제"]) == ("닫기", 873, 1692)
+    assert popup_dismiss_target(POPUP, ["보지"], "com.dbs.kurly.m2", []) is None  # 부분 일치는 안 누름
+    assert popup_dismiss_target(POPUP, [], "com.dbs.kurly.m2", []) is None  # 설정 없으면 안 누름(기본 읽기 전용)
+
+
+def test_popup_dismiss_refuses_other_app_and_blocked_words():
+    from autouiqa.collect.android import popup_dismiss_target
+    assert popup_dismiss_target(POPUP, ["닫기"], "com.other.app", []) is None  # 다른 앱·시스템 대화상자는 안 누름
+    assert popup_dismiss_target(POPUP.replace("닫기", "결제하기"), ["결제하기"], "com.dbs.kurly.m2", ["결제"]) is None
+
+
+def test_capture_dismisses_popup_then_collects(monkeypatch, tmp_path):
+    import autouiqa.collect.android as A
+    screens = [POPUP, XML_PKG]
+    taps = []
+
+    def fake_adb(adb, serial, *args, binary=False, timeout=30, with_stderr=False):
+        if args[:2] == ("shell", "input"):
+            taps.append(args[3:])
+            screens.pop(0)
+            return ""
+        if binary:
+            return b"\x89PNG fake"
+        raise AssertionError(args)
+    monkeypatch.setattr(A, "_adb", fake_adb)
+    monkeypatch.setattr(A, "device_info", lambda adb, s: {"model": "T", "android": "14", "emulator": False,
+                                                            "width_px": 1080, "height_px": 2400, "density": 2.625})
+    monkeypatch.setattr(A, "dump_hierarchy", lambda run, **k: screens[0])
+    monkeypatch.setattr(A.time, "sleep", lambda s: None)
+    cap = A.capture_android("adb", "home", "홈", tmp_path, expected_package="com.dbs.kurly.m2",
+                            dismiss_labels=["닫기"], blocked_words=["결제"])
+    assert taps == [("873", "1692")]
+    assert cap.status == "OK"
+    assert cap.steps and cap.steps[0].action == "tap" and cap.steps[0].target == "닫기"
+
+
+# 2026-12-12 실기기: 컬리 홈은 배너를 멈춰도 uiautomator가 idle을 못 받음 → Appium(대기 없음) 계층을 같은 형식으로 바꿔 씀
+APPIUM_SRC = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy index="0" class="hierarchy" rotation="0" width="1080" height="2194">
+  <android.widget.FrameLayout index="0" package="com.dbs.kurly.m2" class="android.widget.FrameLayout" text="" content-desc="" clickable="false" checkable="false" bounds="[0,0][1080,2400]">
+    <android.view.View index="0" package="com.dbs.kurly.m2" class="android.view.View" text="" clickable="true" checkable="false" bounds="[653,1026][764,1152]">
+      <android.view.View index="0" package="com.dbs.kurly.m2" class="android.view.View" text="" content-desc="일시정지" clickable="false" checkable="false" bounds="[700,1073][732,1105]"/>
+    </android.view.View>
+    <android.widget.TextView index="1" package="com.dbs.kurly.m2" class="android.widget.TextView" text="전체보기" clickable="false" checkable="false" bounds="[893,1067][1001,1111]"/>
+  </android.widget.FrameLayout>
+</hierarchy>"""
+
+
+def test_appium_source_converted_to_uiautomator_form():
+    from autouiqa.collect.android import appium_to_uiautomator
+    xml = appium_to_uiautomator(APPIUM_SRC)
+    assert "<android." not in xml and xml.count("<node") == 4
+    els = parse_hierarchy(xml, 2.625)
+    assert any(e["text"] == "전체보기" for e in els)
+
+
+def test_label_inside_clickable_parent_is_tap_target():
+    from autouiqa.collect.android import appium_to_uiautomator, label_tap_target
+    xml = appium_to_uiautomator(APPIUM_SRC)
+    assert label_tap_target(xml, ["일시정지"], "com.dbs.kurly.m2", []) == ("일시정지", 716, 1089)
+    assert label_tap_target(xml, ["전체보기"], "com.dbs.kurly.m2", []) is None  # 누를 수 있는 조상이 없으면 안 누름
+
+
+def test_capture_pauses_autoplay_once(monkeypatch, tmp_path):
+    import autouiqa.collect.android as A
+    from autouiqa.collect.android import appium_to_uiautomator
+    playing = appium_to_uiautomator(APPIUM_SRC)
+    screens = [playing, playing.replace("일시정지", "재생")]
+    taps = []
+
+    def fake_adb(adb, serial, *args, binary=False, timeout=30, with_stderr=False):
+        if args[:2] == ("shell", "input"):
+            taps.append(args[3:])
+            screens.pop(0)
+            return ""
+        return b"\x89PNG fake"
+    monkeypatch.setattr(A, "_adb", fake_adb)
+    monkeypatch.setattr(A, "device_info", lambda adb, s: {"model": "T", "android": "14", "emulator": False,
+                                                            "width_px": 1080, "height_px": 2400, "density": 2.625})
+    monkeypatch.setattr(A, "dump_hierarchy", lambda run, **k: screens[0])
+    monkeypatch.setattr(A.time, "sleep", lambda s: None)
+    cap = A.capture_android("adb", "home", "홈", tmp_path, expected_package="com.dbs.kurly.m2",
+                            pause_labels=["일시정지"], blocked_words=[])
+    assert taps == [("716", "1089")] and cap.status == "OK"
+    assert [s.target for s in cap.steps] == ["일시정지"]

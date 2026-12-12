@@ -199,6 +199,9 @@ class ProjectConfig(_Strict):
     ai: AIConfig = Field(default_factory=AIConfig)
     sources: Sources = Field(default_factory=Sources)
     android_package: str | None = None  # collect-android: 이 앱이 아닌 화면(잠금화면·다른 앱)이 찍히면 BLOCKED
+    android_dismiss_labels: list[str] = Field(default_factory=list)  # collect-android: 이 글자와 정확히 같은 팝업 버튼만 눌러 닫음(예: ['닫기'])
+    android_pause_labels: list[str] = Field(default_factory=list)  # collect-android: 자동재생 멈춤 버튼 글자(예: ['일시정지']), 보이면 한 번 누름
+    android_appium_url: str | None = None  # collect-android: 있으면 Appium으로 계층을 받음(화면이 안 멈춰도 됨, 예: http://127.0.0.1:4723)
 
     @field_validator("base_url")
     @classmethod

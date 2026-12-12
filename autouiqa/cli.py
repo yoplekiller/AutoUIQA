@@ -331,7 +331,9 @@ def _cmd_collect_android(args) -> int:
         print(f"[{cap.status}] {cap.reason}")
     print(f"Android 수집: {run_dir}  화면 {cap.screen_id} · {cap.browser_version} ({kind}) · "
           f"{cap.viewport.width}×{cap.viewport.height}dp · 요소 {len(cap.elements)}개 · 앱 {cap.url}")
-    print("  화면을 누르지 않고 지금 상태만 찍었습니다. 다른 화면은 기기에서 띄운 뒤 --run으로 같은 실행에 추가,")
+    for st in cap.steps:
+        print(f"  누름: '{st.target}' — {st.detail}")
+    print("  " + ("설정한 팝업 버튼 외에는" if cap.steps else "화면을") + " 누르지 않고 지금 상태만 찍었습니다. 다른 화면은 기기에서 띄운 뒤 --run으로 같은 실행에 추가,")
     print(f"  끝나면: python -m autouiqa check {args.config} {run_dir} && python -m autouiqa report {run_dir}")
     return 0
 
@@ -404,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ai.add_argument("--dry-run", action="store_true", help="호출하지 않고 호출 수·추정 비용·보내는 내용만 표시")
     p_ai.add_argument("--check", action="append", help="이 검사 결과만(여러 번 가능, 예: --check VISUAL-DIFF)")
     p_ai.set_defaults(func=_cmd_ai_review)
-    p_and = sub.add_parser("collect-android", help="연결된 Android 기기·에뮬레이터의 지금 화면을 수집(누르지 않음)")
+    p_and = sub.add_parser("collect-android", help="연결된 Android 기기·에뮬레이터의 지금 화면을 수집(설정한 팝업 닫기 버튼 외에는 누르지 않음)")
     p_and.add_argument("config")
     p_and.add_argument("--screen", required=True, help="설정의 화면 id(기획서 절 연결용)")
     p_and.add_argument("--out", default="runs")
