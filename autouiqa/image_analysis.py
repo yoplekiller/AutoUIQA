@@ -30,6 +30,7 @@ from autouiqa.checks.rules import check_broken_text, make
 from autouiqa.checks.spec_text import extract_quotes, norm
 from autouiqa.checks.spec_text import check_spec_text
 from autouiqa.checks.visual import diff_regions
+from autouiqa.collect.image_quality import ImageQuality, assess_image_quality
 from autouiqa.collect.image import ImageInputError, ImageMeta, build_capture, paint_masks, validate_image
 from autouiqa.config import ProjectConfig
 from autouiqa.models import BBox, Capture, CheckReport, CheckResult, Evidence, RunManifest
@@ -361,6 +362,26 @@ def _baseline_color_guard(results: list[CheckResult], base_cap: Capture | None, 
     return out
 
 
+QUALITY_RULE = "입력 이미지의 JPEG 압축 정도(양자화 표)와 선명도(경계 계단 폭)를 잼 — 품질이 낮으면 픽셀 색·OCR 추정이 틀어져 결함을 확정하지 않음"
+
+
+def _quality_guard(results: list[CheckResult], cap: Capture, rel: str, err_q: ImageQuality,
+                   base_q: ImageQuality | None) -> list[CheckResult]:
+    """오류 이미지나 정상 이미지의 품질이 낮으면 FAIL을 확인 필요로 낮춘다(2026-12-20, 벤치마크 JPEG·저해상도 오탐).
+    정상 이미지 유무와 무관하게 오류 이미지 자체로 판단한다."""
+    why = [f"오류 이미지: {r}" for r in err_q.reasons] + ([f"정상 이미지: {r}" for r in base_q.reasons] if base_q else [])
+    if not why:
+        return results + [make("IMAGE-QUALITY", QUALITY_RULE, cap, rel, "PASS", "이미지 품질 문제 없음(압축·흐림 기준 안)",
+                               target="image-quality", severity="low")]
+    note = "; ".join(why)
+    out = [r.model_copy(update={"status": "REVIEW_REQUIRED", "confidence": "low",
+                                "message": f"{r.message} — 이미지 품질이 낮아 확정 안 함({note})"})
+           if r.status == "FAIL" else r for r in results]
+    return out + [make("IMAGE-QUALITY", QUALITY_RULE, cap, rel, "REVIEW_REQUIRED",
+                       f"이미지 품질 낮음 — {note}. 원본 캡처(PNG, 확대·압축 없이)를 받으면 다시 분석", target="image-quality",
+                       severity="low", confidence="high")]
+
+
 def _image_wording(r: CheckResult) -> CheckResult:
     """디자인 '알려진 차이' 문구를 이미지 분석에 맞게(여기서 기준은 승인한 기준 화면이 아니라 입력한 정상 이미지)."""
     m = r.message.replace("[기준 화면 승인 때부터 있던 차이]", "[정상 이미지에도 있던 차이]") \
@@ -492,6 +513,12 @@ def analyze_image(job: ImageJob, out_root: Path, ocr: OcrFn, run_id: str | None 
         frac = whole_screen_change(run_dir, list(cap.masked_regions), cap.viewport.device_scale_factor)
         results = _baseline_color_guard(results, base_cap, cfg, frac)
         results = regroup_same_cause(merge_same_spot(results))
+        err_q = assess_image_quality(job.image)
+        base_q = assess_image_quality(job.baseline) if base_cap is not None else None
+        results = _quality_guard(results, cap, rel, err_q, base_q)
+        quality = {"error_image": err_q.as_dict(), "baseline": base_q.as_dict() if base_q else None}
+        meta_p = run_dir / "image_meta.json"
+        _write_json(meta_p, {**json.loads(meta_p.read_text(encoding="utf-8")), "quality": quality})
         results += _not_applicable(cap, rel)
 
     counts: dict[str, int] = {}
